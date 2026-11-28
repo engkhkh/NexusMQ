@@ -146,7 +146,8 @@ Open any server's dashboard (`http://<server>:5680/`). The **Servers** panel at 
 - **On the leader:** each server with its role, health (green ok, amber slow, red unreachable), how many log entries it is behind, and when it last
   answered. The panel also shows how many voters are reachable against the majority, in amber when one more failure would stop writes.
   **Add server**, **make leader** and **remove** do the same as `nexusmq cluster add / transfer / remove`.
-- **On a follower:** a link to the leader's dashboard. Messages and servers are managed there.
+- **On a follower:** a link to the leader's dashboard, and the queues as this server's own copy has them (stale read, labelled,
+  read-only). Messages and servers are changed on the leader.
 - **On a removed server:** a note that it is no longer a member, with links to the members.
 
 The panel needs a key with Monitor rights (Manage to add, remove or make leader).
