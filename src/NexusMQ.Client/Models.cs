@@ -181,6 +181,17 @@ public sealed class NexusClientOptions
     /// client sends JSON to it (and tries binary again 5 minutes later).
     /// </summary>
     public bool BinaryBodies { get; set; } = true;
+
+    /// <summary>
+    /// Let the server this client is talking to answer read-only calls (stats, topology, metrics, peek) from its own copy,
+    /// even if it is a cluster follower or a standby: sends <c>?stale=true</c>. Use it for dashboards and monitoring, so they
+    /// don't all load the leader. The answer can lag the leader a little; locked counts and enqueue/complete totals are only
+    /// known to the leader (0 in such answers). Default off: reads go to the leader. Servers before 1.20 ignore it and answer only as the leader.
+    /// </summary>
+    public bool StaleReads { get; set; }
+
+    /// <summary>With <see cref="StaleReads"/>: a server whose copy may be older than this sends the client on to the leader.</summary>
+    public TimeSpan? MaxStaleness { get; set; }
     /// <summary>
     /// DEVELOPMENT ONLY: accept any TLS certificate (self-signed, wrong host name). Never enable in production:
     /// it removes protection against someone intercepting the connection.

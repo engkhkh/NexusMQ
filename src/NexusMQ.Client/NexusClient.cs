@@ -17,6 +17,13 @@ public sealed class NexusClient : IAsyncDisposable, IDisposable
     internal string? ApiKey { get; }
     internal NexusClientOptions Options { get; }
 
+    /// <summary>Query string for read-only calls: "" or "stale=true[&amp;maxStaleMs=N]" (see <see cref="NexusClientOptions.StaleReads"/>).</summary>
+    internal string StaleQuery => !Options.StaleReads ? ""
+        : Options.MaxStaleness is { } max ? $"stale=true&maxStaleMs={(long)max.TotalMilliseconds}" : "stale=true";
+
+    internal static string WithQuery(string url, string query) =>
+        query.Length == 0 ? url : url + (url.Contains('?') ? "&" : "?") + query;
+
     public NexusAdminClient Admin { get; }
 
     /// <summary>Connect to a NexusMQ server.</summary>

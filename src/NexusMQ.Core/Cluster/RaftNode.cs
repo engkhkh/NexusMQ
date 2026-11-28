@@ -102,6 +102,8 @@ public sealed class RaftStatus
     public long TransfersIn { get; init; }
     /// <summary>Set while this leader is handing over: the server it is handing over to.</summary>
     public string? TransferringTo { get; init; }
+    /// <summary>Follower: milliseconds since the leader last reached it (how stale its own copy may be); null if never.</summary>
+    public long? LeaderContactMs { get; init; }
 }
 
 /// <summary>
@@ -136,6 +138,8 @@ public sealed class RaftNode : IDisposable
     private bool _leaderReady;
     private DateTime _leaderSince;
     private DateTime _lastHeard = DateTime.UtcNow;
+    /// <summary>When the current leader last reached us (for followers' read staleness); _lastHeard is also reset by votes.</summary>
+    private DateTime? _lastLeaderContact;
     private TimeSpan _electionDeadline;
     private long _appendCalls, _appendEntriesSent;
     private long _preVotes, _elections, _transfersOut, _transfersIn;
@@ -961,6 +965,7 @@ public sealed class RaftNode : IDisposable
             if (req.Term < _log.CurrentTerm) return new AppendResponse(_log.CurrentTerm, false, 0, 0);
             if (req.Term > _log.CurrentTerm || _role != RaftRole.Follower) StepDownUnsafe(req.Term);
             _leaderId = req.LeaderId;
+            _lastLeaderContact = DateTime.UtcNow;
             ResetElectionTimer();
 
             if (req.PrevLogIndex > _log.LastIndex)
@@ -1008,6 +1013,7 @@ public sealed class RaftNode : IDisposable
             if (req.Term < _log.CurrentTerm) return new SnapshotResponse(_log.CurrentTerm);
             if (req.Term > _log.CurrentTerm || _role != RaftRole.Follower) StepDownUnsafe(req.Term);
             _leaderId = req.LeaderId;
+            _lastLeaderContact = DateTime.UtcNow;
             ResetElectionTimer();
             if (req.LastIncludedIndex <= _log.LastApplied) return new SnapshotResponse(_log.CurrentTerm);
         }
@@ -1138,7 +1144,8 @@ public sealed class RaftNode : IDisposable
                 ElectionsStarted = Interlocked.Read(ref _elections),
                 TransfersOut = Interlocked.Read(ref _transfersOut),
                 TransfersIn = Interlocked.Read(ref _transfersIn),
-                TransferringTo = _transferTarget
+                TransferringTo = _transferTarget,
+                LeaderContactMs = _role == RaftRole.Leader || _lastLeaderContact is not { } c ? null : (long)(DateTime.UtcNow - c).TotalMilliseconds
             };
         }
     }

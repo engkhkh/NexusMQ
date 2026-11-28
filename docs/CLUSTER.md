@@ -125,6 +125,7 @@ How NexusMQ's elections compare with the Raft implementations behind etcd/Kubern
 | Leadership transfer | yes (`etcdctl move-leader`) | yes (`LeadershipTransfer`) | not found | yes (quorum queue leaders) | yes (`cluster transfer`, 1.19) |
 | Hand over on clean shutdown | yes (leader's `Stop`) | left to the application | — | yes (maintenance mode) | yes (1.19) |
 | Transfer skips PreVote and the leader check | yes | yes (flag on the vote) | — | — | yes (1.19) |
+| Reads answered by followers | serializable reads | Consul `?stale` | — | — | `?stale` (1.20) |
 
 Fixed or checked in 1.19 because others hit them:
 - **Leadership transfer** was the main gap. Done as above.
@@ -161,6 +162,25 @@ calls wait and retry (`FailoverWaitTime`, default 30 s with several URLs). Push 
 
 `nexusmq --url … replication status` shows each server's role, term, leader and log, commit and applied positions.
 `GET /api/health` returns `{"role": "Leader" | "Follower", "leader": "<url>"}` for load balancers.
+
+## Reading from any server (stale reads)
+
+By default every request goes to the leader, and followers answer `503` with the leader's address. Read-only requests can
+instead be answered by **any** server from its own copy, by adding `?stale=true`:
+
+| | |
+|---|---|
+| Routes | `GET /api/stats`, `/api/topology`, `/api/metrics`, `/api/peek/{entity}` |
+| Turn on | `?stale=true` on the request; `NexusClientOptions.StaleReads = true` in the .NET client; `--stale` in the CLI |
+| Limit the age | `&maxStaleMs=N` (client: `MaxStaleness`): a server whose copy may be older answers 503 and the client goes to the leader |
+| Response headers | `X-NexusMQ-Stale: true`, `X-NexusMQ-LastContact` (ms since it heard from the leader), `X-NexusMQ-KnownLeader` |
+| Not available there | locked messages (counted as active), locked sessions, enqueue/complete totals, rates: only the leader knows them (0) |
+
+Use it for dashboards and monitoring, so they don't all load the leader: open any server's dashboard (a follower's shows the queues
+from its own copy, labelled, with the write buttons hidden), point Prometheus at every server with `params: { stale: ["true"] }`
+(a follower's metrics add `nexusmq_copy_last_contact_ms`), or `nexusmq --url http://mq-2:5680 --stale stats`.
+Writes and receives always go to the leader; `?stale` on them changes nothing. This is the same idea as Consul's `stale`
+consistency mode and etcd's serializable reads. The leader answers `?stale` requests normally, from its broker.
 
 ## Guarantees and limits
 

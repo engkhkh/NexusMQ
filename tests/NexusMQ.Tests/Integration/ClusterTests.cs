@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Collections.Concurrent;
 using NexusMQ.AspNetCore;
 using NexusMQ.Client;
@@ -200,6 +201,76 @@ public sealed class ClusterTests : IDisposable
         var next = await LeaderId();
         Assert.NotEqual(leader, next);
         Assert.Equal(1, Status(next).TransfersIn); // handed over, not elected after a timeout
+    }
+
+    // ---------------------------------------------------------------- stale reads on followers
+
+    private async Task<HttpResponseMessage> Get(string id, string path, bool key = true)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, Url(id) + path);
+        if (key) req.Headers.Add("X-Api-Key", "master");
+        return await new HttpClient().SendAsync(req);
+    }
+
+    private static string Header(HttpResponseMessage r, string name) =>
+        r.Headers.TryGetValues(name, out var v) ? string.Join(",", v) : "";
+
+    [Fact]
+    public async Task A_follower_answers_stale_reads_from_its_own_copy()
+    {
+        using var client = new NexusClient(AllUrls, "master");
+        await client.Admin.CreateQueueAsync("reads");
+        for (var i = 0; i < 5; i++) await client.CreateSender("reads").SendMessageAsync(new NexusMessage($"m{i}"));
+        var leader = await LeaderId();
+        var follower = _ports.Keys.First(id => id != leader);
+
+        // Without ?stale nothing changes: 503 and the leader's address.
+        var plain = await Get(follower, "/api/stats");
+        Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, plain.StatusCode);
+        Assert.Equal(Url(leader), Header(plain, "X-NexusMQ-Leader").TrimEnd('/'));
+
+        // With ?stale: its own copy, marked as such, and (once the follower has applied the sends) the same numbers.
+        JsonElement reads = default;
+        HttpResponseMessage stale = null!;
+        for (var i = 0; i < 100; i++)
+        {
+            stale = await Get(follower, "/api/stats?stale=true");
+            Assert.Equal(System.Net.HttpStatusCode.OK, stale.StatusCode);
+            reads = JsonDocument.Parse(await stale.Content.ReadAsStringAsync()).RootElement.EnumerateArray().Single(e => e.GetProperty("path").GetString() == "reads");
+            if (reads.GetProperty("active").GetInt32() == 5) break;
+            await Task.Delay(50);
+        }
+        Assert.Equal(5, reads.GetProperty("active").GetInt32());
+        Assert.Equal("true", Header(stale, "X-NexusMQ-Stale"));
+        Assert.Equal("true", Header(stale, "X-NexusMQ-KnownLeader"));
+        Assert.True(long.Parse(Header(stale, "X-NexusMQ-LastContact")) < 5000);
+
+        var leaderPeek = await client.CreateReceiver("reads").PeekMessagesAsync(10);
+        var followerPeek = JsonDocument.Parse(await (await Get(follower, "/api/peek/reads?stale=true")).Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(leaderPeek.Select(m => m.SequenceNumber), followerPeek.EnumerateArray().Select(m => m.GetProperty("sequenceNumber").GetInt64()));
+        Assert.Contains("\"reads\"", await (await Get(follower, "/api/topology?stale=true")).Content.ReadAsStringAsync());
+        var metrics = await (await Get(follower, "/api/metrics?stale=true")).Content.ReadAsStringAsync();
+        Assert.Contains("nexusmq_entity_active_messages{entity=\"reads\",kind=\"queue\"} 5", metrics);
+        Assert.Contains("nexusmq_copy_last_contact_ms ", metrics);
+
+        // The leader answers ?stale from its broker, as usual (not marked stale).
+        var fromLeader = await Get(leader, "/api/stats?stale=true");
+        Assert.Equal(System.Net.HttpStatusCode.OK, fromLeader.StatusCode);
+        Assert.Equal("", Header(fromLeader, "X-NexusMQ-Stale"));
+
+        // A bound the copy can't meet sends the caller to the leader, saying why; keys are still checked; writes still refused.
+        var tooOld = await Get(follower, "/api/stats?stale=true&maxStaleMs=-1");
+        Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, tooOld.StatusCode);
+        Assert.Contains("maxStaleMs", await tooOld.Content.ReadAsStringAsync());
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, (await Get(follower, "/api/stats?stale=true", key: false)).StatusCode);
+        using var purge = new HttpRequestMessage(HttpMethod.Delete, Url(follower) + "/api/messages/reads?stale=true");
+        purge.Headers.Add("X-Api-Key", "master");
+        Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, (await new HttpClient().SendAsync(purge)).StatusCode);
+
+        // The client option: talking only to the follower.
+        await using var monitor = new NexusClient(Url(follower), "master", new NexusClientOptions { StaleReads = true });
+        Assert.Equal(5, (await monitor.Admin.GetStatsAsync()).Single(s => s.Path == "reads").Active);
+        Assert.Equal(5, (await monitor.CreateReceiver("reads").PeekMessagesAsync(10)).Count);
     }
 
     [Fact]

@@ -173,7 +173,10 @@ push delivers binary frames. Large messages are several times faster (16 KB bodi
 older servers too: a server before 1.12 refuses the binary send once and the client switches to JSON for it.
 
 ## Monitoring
-- Prometheus: scrape `http://<server>/api/metrics`.
+- Prometheus: scrape `http://<server>/api/metrics`. In a cluster, scrape every server with `?stale=true` (followers answer from their
+  own copy).
+- A monitoring app that should not load the leader: `new NexusClientOptions { StaleReads = true }` and the URL of a follower; stats,
+  topology and peek are then answered by that server (locked counts and totals are only on the leader).
 - OpenTelemetry: `builder.Services.AddOpenTelemetry().WithMetrics(m => m.AddMeter("NexusMQ"))` in the app that hosts the broker.
 
 ## Security: give each app its own key

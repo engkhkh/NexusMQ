@@ -113,8 +113,12 @@ public static class NexusBrokerExtensions
             {
                 var node = http.RequestServices.GetRequiredService<NexusNode>();
                 var path = http.Request.Path;
+                var staleRefused = "";
                 if (node.Role == NexusRole.Standby && path.StartsWithSegments(apiRoot, out var rest)
-                    && !rest.StartsWithSegments("/health") && !rest.StartsWithSegments("/replication") && !rest.StartsWithSegments("/raft"))
+                    && !rest.StartsWithSegments("/health") && !rest.StartsWithSegments("/replication") && !rest.StartsWithSegments("/raft")
+                    // Read-only requests that ask for it (?stale) are answered from this server's copy (see NexusNode.Reads).
+                    && !(HttpMethods.IsGet(http.Request.Method) && IsStaleCapable(rest) && NexusNode.WantsStale(http)
+                         && node.AcceptsStaleRead(http, out staleRefused)))
                 {
                     var leader = node.LeaderUrl;
                     http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
@@ -123,9 +127,10 @@ public static class NexusBrokerExtensions
                     await http.Response.WriteAsJsonAsync(new ErrorResponse
                     {
                         Code = nameof(NexusErrorCode.Standby),
-                        Message = node.IsCluster
+                        Message = (node.IsCluster
                             ? $"This node is a cluster follower (leader: {leader ?? "being elected"}). Send requests to the leader."
-                            : $"This node is a standby (primary: {node.Options.PrimaryUrl}). Send requests to the primary."
+                            : $"This node is a standby (primary: {node.Options.PrimaryUrl}). Send requests to the primary.")
+                            + (staleRefused.Length > 0 ? $" It did not answer the stale read: {staleRefused}." : "")
                     });
                     return;
                 }
@@ -227,7 +232,9 @@ public static class NexusBrokerExtensions
             node.Promote();
             return node.Status();
         });
-        api.MapGet("/metrics", (Broker b) => Results.Text(PrometheusExporter.Render(b), "text/plain; version=0.0.4; charset=utf-8"));
+        // Read-only: on a follower/standby with ?stale these are answered from its own copy (NexusNode.Reads).
+        api.MapGet("/metrics", (NexusNode node, HttpContext http) =>
+            Results.Text(node.Reads(http).RenderMetrics(), "text/plain; version=0.0.4; charset=utf-8"));
         return api;
     }
 
@@ -276,6 +283,10 @@ public static class NexusBrokerExtensions
         return null;
     }
 
+    /// <summary>Read-only routes a follower or standby can answer from its own copy when asked with <c>?stale</c>.</summary>
+    private static bool IsStaleCapable(PathString rest) =>
+        rest == "/stats" || rest == "/topology" || rest == "/metrics" || rest.StartsWithSegments("/peek");
+
     private static IResult Error(NexusException ex) => Results.Json(
         new ErrorResponse { Code = ex.Code.ToString(), Message = ex.Message },
         statusCode: ex.Code switch
@@ -306,8 +317,8 @@ public static class NexusBrokerExtensions
 
     private static void MapManagement(RouteGroupBuilder api)
     {
-        api.MapGet("/topology", (Broker b) => b.GetTopology());
-        api.MapGet("/stats", (Broker b) => b.GetStats());
+        api.MapGet("/topology", (NexusNode node, HttpContext http) => node.Reads(http).GetTopology());
+        api.MapGet("/stats", (NexusNode node, HttpContext http) => node.Reads(http).GetStats());
 
         api.MapPut("/queues/{name}", (Broker b, string name, QueueOptions? options) => b.CreateQueue(name, options));
         api.MapDelete("/queues/{name}", (Broker b, string name) => b.DeleteQueue(name) ? Results.NoContent() : Results.NotFound());
@@ -364,8 +375,8 @@ public static class NexusBrokerExtensions
         api.MapPost("/deferred/{**path}", (Broker b, string path, List<long> sequenceNumbers) =>
             b.ReceiveDeferred(path, sequenceNumbers).Select(MessageResponse.From).ToList());
 
-        api.MapGet("/peek/{**path}", (Broker b, string path, long? from, int? max) =>
-            b.Peek(path, from ?? 0, Math.Clamp(max ?? 50, 1, 1000)).Select(m => MessageResponse.From(m)).ToList());
+        api.MapGet("/peek/{**path}", (NexusNode node, HttpContext http, string path, long? from, int? max) =>
+            node.Reads(http).Peek(path, from ?? 0, Math.Clamp(max ?? 50, 1, 1000)).Select(m => MessageResponse.From(m)).ToList());
 
         // Purge the entity, or with ?seq= delete a single message.
         api.MapDelete("/messages/{**path}", (Broker b, string path, long? seq) =>

@@ -245,6 +245,11 @@ if want restart; then
   check "nexusmq cluster transfer hands over to the chosen server" grep -q "^$TARGET is now the leader" <<< "$OUT"
   check "the chosen server leads" test "$(rs_id "$(wait_leader 5745 5746 5747)")" = "$TARGET"
   check "writes go on after the transfer" test "$(cli --url "$RS" --key master send chaos after-transfer >/dev/null 2>&1; echo $?)" = 0
+  # Stale reads (1.20): a follower answers stats from its own copy when asked, and only then.
+  FP=$(for p in 5745 5746 5747; do [[ $p != "$(wait_leader 5745 5746 5747)" ]] && { echo $p; break; }; done)
+  check "a follower refuses plain stats (clients go to the leader)" bash -c "! dotnet $CLI_DLL --url http://localhost:$FP --key master stats >/dev/null 2>&1"
+  check "a follower answers --stale stats from its own copy" bash -c "dotnet $CLI_DLL --url http://localhost:$FP --key master --stale stats | grep -q '^chaos '"
+  check "it marks the answer as stale" bash -c "curl -s -D - -o /dev/null -H 'X-Api-Key: master' 'localhost:$FP/api/stats?stale=true' | grep -qi '^X-NexusMQ-Stale: true'"
   for n in r1 r2 r3; do pkill -9 -f "urls http://localhost:$(( 5744 + ${n#r} ))"; done
 fi
 

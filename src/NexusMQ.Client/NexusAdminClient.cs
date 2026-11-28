@@ -45,7 +45,7 @@ public sealed class NexusAdminClient
             new NexusBinding { Exchange = exchange, Destination = destination, RoutingKey = routingKey }, ct);
 
     public Task<List<NexusEntityStats>> GetStatsAsync(CancellationToken ct = default) =>
-        _client.SendAsync<List<NexusEntityStats>>(HttpMethod.Get, "api/stats", null, ct);
+        _client.SendAsync<List<NexusEntityStats>>(HttpMethod.Get, NexusClient.WithQuery("api/stats", _client.StaleQuery), null, ct);
 
     public async Task<int> PurgeAsync(string entityPath, CancellationToken ct = default) =>
         (await _client.SendAsync<Dictionary<string, int>>(HttpMethod.Delete, $"api/messages/{NexusClient.Encode(entityPath)}", null, ct)
@@ -58,12 +58,13 @@ public sealed class NexusAdminClient
 
     /// <summary>The whole topology (queues, topics, subscriptions, exchanges, bindings) as JSON.</summary>
     public Task<System.Text.Json.JsonElement> GetTopologyAsync(CancellationToken ct = default) =>
-        _client.SendAsync<System.Text.Json.JsonElement>(HttpMethod.Get, "api/topology", null, ct);
+        _client.SendAsync<System.Text.Json.JsonElement>(HttpMethod.Get, NexusClient.WithQuery("api/topology", _client.StaleQuery), null, ct);
 
     /// <summary>Prometheus metrics text.</summary>
     public async Task<string> GetMetricsTextAsync(CancellationToken ct = default)
     {
-        using var resp = await _client.Http.GetAsync(new Uri(_client.CurrentEndpoint, "api/metrics"), ct).ConfigureAwait(false);
+        using var resp = await _client.Http.GetAsync(new Uri(_client.CurrentEndpoint, NexusClient.WithQuery("api/metrics", _client.StaleQuery)), ct)
+            .ConfigureAwait(false);
         var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode) throw new NexusClientException(resp.StatusCode.ToString(), (int)resp.StatusCode, text);
         return text;

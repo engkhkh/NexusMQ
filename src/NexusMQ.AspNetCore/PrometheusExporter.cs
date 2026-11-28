@@ -52,5 +52,27 @@ public static class PrometheusExporter
         return sb.ToString();
     }
 
+    /// <summary>
+    /// A follower or standby (stale read): the gauges from its own copy, plus how old that copy may be. The counters are the
+    /// leader's and are left out; scrape the leader for them.
+    /// </summary>
+    public static string RenderCopy(IReadOnlyList<EntityStats> stats, long? staleForMs)
+    {
+        var sb = new StringBuilder();
+        foreach (var (name, help, pick) in Gauges)
+        {
+            if (name is "nexusmq_entity_locked_messages" or "nexusmq_entity_locked_sessions") continue; // only the leader knows
+            sb.Append("# HELP ").Append(name).Append(' ').AppendLine(help);
+            sb.Append("# TYPE ").Append(name).AppendLine(" gauge");
+            foreach (var s in stats)
+                sb.Append(name).Append("{entity=\"").Append(Escape(s.Path)).Append("\",kind=\"").Append(s.Kind).Append("\"} ")
+                  .AppendLine(pick(s).ToString(CultureInfo.InvariantCulture));
+        }
+        sb.AppendLine("# HELP nexusmq_copy_last_contact_ms Milliseconds since this server last heard from the leader (-1: never).");
+        sb.AppendLine("# TYPE nexusmq_copy_last_contact_ms gauge");
+        sb.Append("nexusmq_copy_last_contact_ms ").AppendLine((staleForMs ?? -1).ToString(CultureInfo.InvariantCulture));
+        return sb.ToString();
+    }
+
     private static string Escape(string v) => v.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n");
 }

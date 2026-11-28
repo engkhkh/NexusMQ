@@ -9,7 +9,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Switches =
-        ["json", "session", "abandon", "deadletter", "delete", "version", "help", "insecure", "move", "copy", "none"];
+        ["json", "session", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "move", "copy", "none"];
 
     private readonly List<string> _positional = [];
     private readonly List<(string Name, string? Value)> _options = [];
@@ -90,6 +90,8 @@ internal static class Help
         Connection (or set NEXUSMQ_URL / NEXUSMQ_KEY):
           --url http://localhost:5680   --key <access key>   --json (machine-readable output)
           --insecure   accept self-signed HTTPS certificates (development only)
+          --stale      let a cluster follower or standby answer stats, topology, metrics and peek from its own copy
+                       (may lag the leader a little; use with --url of that server). --max-stale-ms N: not older than N ms
 
         Try it:
           nexusmq demo [--minutes 5]          sample workload (orders, events, dead letters, errors) for the dashboard

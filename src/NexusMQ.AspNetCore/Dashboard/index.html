@@ -55,6 +55,7 @@
     </section>
     <section>
       <h2>Entities</h2>
+      <div id="staleNote" class="muted" style="display:none;margin:0 0 8px"></div>
       <table>
         <thead><tr><th>Path</th><th>Kind</th><th class="num">Active</th><th class="num">Locked</th><th class="num">Scheduled</th><th class="num">Deferred</th><th class="num">Dead-letter</th><th class="num">Sessions</th><th class="num">In/s</th><th class="num">Out/s</th><th class="num">Enqueued</th><th></th></tr></thead>
         <tbody id="stats"></tbody>
@@ -134,6 +135,7 @@ async function call(method, url, body, retried) {
   }
   const text = await r.text(); const data = text ? JSON.parse(text) : null;
   if (!r.ok) { const err = new Error(data?.message || r.statusText); err.status = r.status; throw err; }
+  call.last = r.headers; // stale reads: X-NexusMQ-Stale / X-NexusMQ-LastContact
   return data;
 }
 const prev = {}; let rates = {};
@@ -147,24 +149,41 @@ function computeRates(stats) {
   rates = next;
 }
 function rate(s, k) { const r = rates[s.path]; return r ? (r[k] >= 10 ? Math.round(r[k]) : r[k].toFixed(1)) : '–'; }
+// On a follower or standby (serving = false) the tables are read from that server's own copy (?stale=true).
 async function refresh() {
-  if (!serving) return;
   try {
-    const [stats, topo] = await Promise.all([call('GET', '/api/stats'), call('GET', '/api/topology')]);
-    computeRates(stats);
+    const q = serving ? '' : '?stale=true';
+    const stats = await call('GET', '/api/stats' + q);
+    const stale = call.last?.get('X-NexusMQ-Stale') === 'true', contact = call.last?.get('X-NexusMQ-LastContact');
+    if (!serving && !stale) { setServing(true); return; } // this server leads now
+    const topo = await call('GET', '/api/topology' + q);
+    if (stale) showStale(contact); else computeRates(stats);
+    const dash = '<span class="muted" title="Known only to the leader">—</span>';
     $('stats').innerHTML = stats.map(s => `<tr><td>${s.path}</td><td><span class="tag">${s.kind}</span></td>
-      <td class="num">${s.active}</td><td class="num">${s.locked}</td><td class="num">${s.scheduled}</td><td class="num">${s.deferred}</td>
-      <td class="num ${s.deadLetter ? 'dl' : ''}">${s.deadLetter}</td><td class="num">${s.lockedSessions}</td><td class="num">${rate(s, 'in')}</td><td class="num">${rate(s, 'out')}</td><td class="num">${s.totalEnqueued}</td>
+      <td class="num">${s.active}</td><td class="num">${stale ? dash : s.locked}</td><td class="num">${s.scheduled}</td><td class="num">${s.deferred}</td>
+      <td class="num ${s.deadLetter ? 'dl' : ''}">${s.deadLetter}</td><td class="num">${stale ? dash : s.lockedSessions}</td><td class="num">${stale ? dash : rate(s, 'in')}</td><td class="num">${stale ? dash : rate(s, 'out')}</td><td class="num">${stale ? dash : s.totalEnqueued}</td>
       <td><button class="ghost" onclick="peek('${s.path}')">peek</button> <button class="ghost" onclick="peek('${s.path}/$deadletter')">DLQ</button>
-      <button class="ghost" onclick="resubmit('${s.path}')">resubmit DLQ</button> <button class="ghost" onclick="purge('${s.path}')">purge</button></td></tr>`).join('')
+      ${stale ? '' : `<button class="ghost" onclick="resubmit('${s.path}')">resubmit DLQ</button> <button class="ghost" onclick="purge('${s.path}')">purge</button>`}</td></tr>`).join('')
       || '<tr><td colspan="12" style="color:var(--muted)">No queues or subscriptions yet.</td></tr>';
     $('exchanges').innerHTML = topo.exchanges.map(e => `<tr><td>${e.name}</td><td><span class="tag">${e.type}</span></td><td>${
       topo.bindings.filter(b => b.exchange.toLowerCase() === e.name.toLowerCase()).map(b => `${b.routingKey || '∅'} → ${b.destination}`).join('<br>') || '—'}</td></tr>`).join('')
       || '<tr><td colspan="3" style="color:var(--muted)">No exchanges yet.</td></tr>';
   } catch (e) {
-    if (e.status === 503) { setServing(false); return; } // follower or standby: the Servers panel explains where to go
+    if (e.status === 503) {
+      if (serving) { setServing(false); return; } // a follower or standby: setServing re-reads its own copy
+      for (const id of ['stats', 'exchanges']) $(id).innerHTML = `<tr><td colspan="12" class="muted">${esc(e.message)} Open the leader's dashboard (see Servers).</td></tr>`;
+      showStale(null);
+      return;
+    }
     toast(e.message, true);
   }
+}
+function showStale(contact) {
+  const n = $('staleNote');
+  if (serving) { n.style.display = 'none'; return; }
+  n.style.display = '';
+  n.innerHTML = contact == null ? '' : `Read from <b>this server's own copy</b> (last heard from the leader ${contact === 'never' ? 'never' : ago(+contact) + ' ago'}).
+    Locks, rates and totals are known only to the leader; to change anything, use the leader's dashboard (see Servers).`;
 }
 function decode(b64) { try { return new TextDecoder().decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0))); } catch { return b64; } }
 let currentPath = null, currentMsgs = [];
@@ -172,16 +191,16 @@ const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 async function peek(path) {
   try {
     currentPath = path;
-    currentMsgs = await call('GET', `/api/peek/${enc(path)}?max=100`);
+    currentMsgs = await call('GET', `/api/peek/${enc(path)}?max=100${serving ? '' : '&stale=true'}`);
     $('peekPath').textContent = path; $('peekReload').style.display = ''; $('msgDetail').style.display = 'none';
     const isDlq = path.endsWith('/$deadletter');
     $('msgs').innerHTML = currentMsgs.map((m, i) => `<tr>
       <td>${m.sequenceNumber}</td><td>${esc(m.subject)}</td><td><span class="tag">${m.state}</span></td><td class="num">${m.deliveryCount}</td>
       <td class="${m.deadLetterReason ? 'dl' : ''}">${esc(m.deadLetterReason)}</td>
       <td style="max-width:260px;overflow:hidden;text-overflow:ellipsis">${esc(decode(m.bodyBase64).slice(0, 80))}</td>
-      <td><button class="ghost" onclick="showMsg(${i})">view</button>
+      <td><button class="ghost" onclick="showMsg(${i})">view</button>${serving ? `
           <button class="ghost" onclick="resend(${m.sequenceNumber})">${isDlq ? 'resubmit' : 'resend'}</button>
-          <button class="ghost" onclick="deleteMsg(${m.sequenceNumber})">delete</button></td></tr>`).join('')
+          <button class="ghost" onclick="deleteMsg(${m.sequenceNumber})">delete</button>` : ''}</td></tr>`).join('')
       || '<tr><td colspan="7" style="color:var(--muted)">(empty)</td></tr>';
   } catch (e) { toast(e.message, true); }
 }
@@ -280,7 +299,7 @@ async function loadRole() {
   try { const h = await (await fetch(API + '/health')).json(); $('roleBadge').textContent = h.role || ''; $('roleBadge').style.background = h.role === 'Standby' ? '#5a3b12' : '#1f4d33'; } catch {}
 }
 // ------------------------------------------------------------------ servers (Raft cluster or primary/standby)
-let serving = true; // false on a follower/standby: entity panels would only get 503s
+let serving = true; // false on a follower/standby: entity panels read that server's own copy (?stale=true)
 function ago(ms) { return ms == null ? 'never' : ms < 1000 ? `${ms} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 60000)} min`; }
 function health(ms) { // a peer answers every heartbeat (250 ms by default); the election timeout is 1.5 s
   if (ms == null || ms > 5000) return ['var(--bad)', 'unreachable'];
@@ -292,8 +311,8 @@ function showBanner(html) { const b = $('clusterBanner'); b.style.display = html
 function setServing(on) {
   if (serving === on) return;
   serving = on;
-  for (const id of ['stats', 'exchanges']) { const t = $(id); if (t && !on) t.innerHTML = '<tr><td colspan="12" class="muted">This server is not active: open the leader\'s dashboard (see Servers).</td></tr>'; }
-  if (on) refresh();
+  showStale(null);
+  refresh();
 }
 async function loadCluster() {
   const headers = apiKey ? { 'X-Api-Key': apiKey } : {};

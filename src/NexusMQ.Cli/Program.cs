@@ -15,7 +15,13 @@ if (cmd is null or "help" or "-h" or "--help") { Help.Print(); return 0; }
 
 using var cts = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
-await using var client = new NexusClient(url, key, new NexusClientOptions { AllowUntrustedCertificates = a.Has("insecure") });
+await using var client = new NexusClient(url, key, new NexusClientOptions
+{
+    AllowUntrustedCertificates = a.Has("insecure"),
+    // --stale: let a follower/standby answer stats, topology, metrics and peek from its own copy
+    StaleReads = a.Has("stale"),
+    MaxStaleness = a.Opt("max-stale-ms") is { } ms ? TimeSpan.FromMilliseconds(long.Parse(ms)) : null
+});
 var admin = client.Admin;
 var jsonOut = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true, Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
 
@@ -32,6 +38,8 @@ try
             if (json) { Out.Json(stats, jsonOut); break; }
             Out.Table(["ENTITY", "KIND", "ACTIVE", "LOCKED", "SCHEDULED", "DEFERRED", "DLQ", "SESSIONS", "ENQUEUED", "COMPLETED"],
                 stats.Select(s => new[] { s.Path, s.Kind, $"{s.Active}", $"{s.Locked}", $"{s.Scheduled}", $"{s.Deferred}", $"{s.DeadLetter}", $"{s.LockedSessions}", $"{s.TotalEnqueued}", $"{s.TotalCompleted}" }));
+            if (a.Has("stale"))
+                Console.WriteLine("(--stale: a follower or standby answers from its own copy; LOCKED, SESSIONS, ENQUEUED and COMPLETED are known only to the leader and show 0)");
             break;
         }
 

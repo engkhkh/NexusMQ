@@ -39,7 +39,7 @@ public sealed class NexusReceiver : IMessageSettler
     /// <summary>Browse messages without locking them.</summary>
     public Task<List<NexusReceivedMessage>> PeekMessagesAsync(int maxMessages = 50, long fromSequenceNumber = 0, CancellationToken ct = default) =>
         _client.SendAsync<List<NexusReceivedMessage>>(HttpMethod.Get,
-            $"api/peek/{_encodedPath}?max={maxMessages}&from={fromSequenceNumber}", null, ct);
+            NexusClient.WithQuery($"api/peek/{_encodedPath}?max={maxMessages}&from={fromSequenceNumber}", _client.StaleQuery), null, ct);
 
     public Task<List<NexusReceivedMessage>> ReceiveDeferredMessagesAsync(IEnumerable<long> sequenceNumbers, CancellationToken ct = default) =>
         _client.SendAsync<List<NexusReceivedMessage>>(HttpMethod.Post, $"api/deferred/{_encodedPath}", sequenceNumbers.ToList(), ct);

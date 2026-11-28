@@ -115,6 +115,7 @@ public sealed class NexusNode : IDisposable
     internal NexusClusterOptions ClusterOptions { get; }
     public RaftNode? Raft { get; }
     private readonly RaftStore? _raftStore;
+    private readonly ReadModelStore? _readModel;
     private readonly IRaftTransport? _transport;
 
     /// <summary>Raised when this node starts or stops serving clients (leader elected, leadership lost, promotion).</summary>
@@ -142,6 +143,10 @@ public sealed class NexusNode : IDisposable
     {
         Options = options.Replication;
         ClusterOptions = options.Cluster;
+        // A server that can be a follower or standby keeps an index of its own copy, so it can answer stale reads. Not with
+        // in-memory storage: that store keeps nothing (the broker holds the messages), so its "copy" would always be empty.
+        if ((options.Cluster.Enabled || options.Replication.Role == NexusRole.Standby) && store is not InMemoryMessageStore)
+            store = _readModel = new ReadModelStore(store);
         _store = store;
         _auth = auth;
         _log = log;
@@ -204,6 +209,56 @@ public sealed class NexusNode : IDisposable
         $"This node is a standby (primary: {Options.PrimaryUrl}). Send requests to the primary.");
 
     internal ReplicationLog? ReplicationLog => _replicationLog;
+
+    // ------------------------------------------------------------------ stale reads (Consul "stale", etcd "serializable")
+
+    /// <summary>The request asks for a stale read: <c>?stale</c>, <c>?stale=true</c> or <c>?stale=1</c>.</summary>
+    internal static bool WantsStale(HttpContext http) =>
+        http.Request.Query.TryGetValue("stale", out var v)
+        && (v.Count == 0 || string.IsNullOrEmpty(v[0]) || v[0] is "true" or "True" or "1" or "yes");
+
+    /// <summary>Milliseconds since this follower/standby last heard from its leader/primary; null if never (or this is it).</summary>
+    internal long? StaleForMs() => IsCluster
+        ? Raft!.Status().LeaderContactMs
+        : LastContactUtc is { } t ? (long)(DateTimeOffset.UtcNow - t).TotalMilliseconds : null;
+
+    /// <summary>
+    /// Whether this server (not the leader) may answer a stale read: it keeps a copy, and the copy is no older than the request's
+    /// <c>maxStaleMs</c>, if given. Otherwise the request gets the usual 503 with the leader's address, and clients go there.
+    /// </summary>
+    internal bool AcceptsStaleRead(HttpContext http, out string reason)
+    {
+        reason = "";
+        if (_readModel is null) { reason = "this server keeps no copy to read from"; return false; }
+        if (http.Request.Query.TryGetValue("maxStaleMs", out var raw) && long.TryParse(raw, out var max))
+        {
+            var age = StaleForMs();
+            if (age is null || age > max)
+            {
+                reason = $"its copy may be older than maxStaleMs={max} (last contact with the leader: {(age is null ? "never" : $"{age} ms ago")})";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Where a read-only request is answered: the broker on the leader/primary, or (for a request with <c>?stale</c>) this
+    /// server's own copy, with headers that say so: <c>X-NexusMQ-Stale</c>, <c>X-NexusMQ-LastContact</c> (ms) and
+    /// <c>X-NexusMQ-KnownLeader</c>, like Consul's X-Consul-LastContact / X-Consul-KnownLeader.
+    /// </summary>
+    internal NexusReads Reads(HttpContext http)
+    {
+        if (_broker is { } broker) return new NexusReads(broker, null, null);
+        if (_readModel is null || !WantsStale(http)) _ = Broker; // throws Standby, as before
+        var age = StaleForMs();
+        var h = http.Response.Headers;
+        h["X-NexusMQ-Stale"] = "true";
+        h["X-NexusMQ-LastContact"] = age?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "never";
+        h["X-NexusMQ-KnownLeader"] = (IsCluster ? Raft!.Status().LeaderId is not null : ConnectedToPrimary) ? "true" : "false";
+        h["X-NexusMQ-Role"] = RoleName.ToLowerInvariant();
+        return new NexusReads(null, _readModel, age);
+    }
     internal IMessageStore Store => _store;
     internal NexusAuthorizer Authorizer => _auth;
 
@@ -214,6 +269,7 @@ public sealed class NexusNode : IDisposable
             lock (_gate)
             {
                 // The local store holds every committed change (applied by Raft): start the broker on it.
+                _readModel?.Reset(); // the broker answers reads from memory now
                 var raft = Raft!;
                 _broker = new Broker(_raftStore!, new BrokerOptions
                 {
@@ -276,6 +332,7 @@ public sealed class NexusNode : IDisposable
             {
                 if (Role == NexusRole.Primary) return;
                 StartAsPrimary();
+                _readModel?.Reset();
                 Role = NexusRole.Primary;
                 _promotedUtc = DateTimeOffset.UtcNow;
             }
@@ -433,6 +490,15 @@ internal static class NexusReplicationStream
 /// (<see cref="NexusClusterOptions.TransferLeadershipOnShutdown"/>). Runs on ApplicationStopping, while this server still
 /// answers its peers; if the hand-over fails the others elect a leader as usual.
 /// </summary>
+/// <summary>A read-only view: the live broker (leader/primary) or this server's own copy (stale read on a follower/standby).</summary>
+internal sealed class NexusReads(Broker? broker, ReadModelStore? copy, long? staleForMs)
+{
+    public List<EntityStats> GetStats() => broker?.GetStats() ?? copy!.GetStats();
+    public TopologySnapshot GetTopology() => broker?.GetTopology() ?? copy!.GetTopology();
+    public List<BrokerMessage> Peek(string path, long from, int max) => broker?.Peek(path, from, max) ?? copy!.Peek(path, from, max);
+    public string RenderMetrics() => broker is not null ? PrometheusExporter.Render(broker) : PrometheusExporter.RenderCopy(copy!.GetStats(), staleForMs);
+}
+
 internal static class NexusShutdown
 {
     /// <summary>

@@ -77,6 +77,36 @@ public sealed class HighAvailabilityTests : IDisposable
     }
 
     [Fact]
+    public async Task The_standby_answers_stale_reads_from_its_copy_and_keeps_up()
+    {
+        using var p = _primary.Client("master");
+        await p.Admin.CreateQueueAsync("orders", new NexusQueueOptions { MaxDeliveryCount = 1 });
+        await p.CreateSender("orders").SendMessagesAsync([new NexusMessage("1"), new NexusMessage("2"), new NexusMessage("3")]);
+        var standby = StartStandby();
+        using var plain = standby.Client("master");
+        await Eventually(async () => (await plain.Admin.GetReplicationStatusAsync()).GetProperty("connectedToPrimary").GetBoolean());
+
+        await using var copy = new NexusClient(standby.Url, "master", new NexusClientOptions { StaleReads = true });
+        await Eventually(async () => (await copy.Admin.GetStatsAsync()).Single(x => x.Path == "orders").Active == 3); // from the snapshot
+
+        // What streams in afterwards keeps the copy's answers up to date.
+        await p.CreateSender("orders").SendMessagesAsync([new NexusMessage("4"), new NexusMessage("5")]);
+        var r = p.CreateReceiver("orders");
+        await r.AbandonMessageAsync((await r.ReceiveMessageAsync(TimeSpan.FromSeconds(1)))!); // dead-lettered
+        await r.CompleteMessageAsync((await r.ReceiveMessageAsync(TimeSpan.FromSeconds(1)))!);
+        await Eventually(async () =>
+        {
+            var a = (await copy.Admin.GetStatsAsync()).Single(x => x.Path == "orders");
+            var b = (await p.Admin.GetStatsAsync()).Single(x => x.Path == "orders");
+            return a.Active == b.Active + b.Locked && a.DeadLetter == b.DeadLetter && a.DeadLetter == 1 && a.Active == 3;
+        });
+        Assert.Single(await copy.CreateReceiver("orders/$deadletter").PeekMessagesAsync());
+
+        // Without the option, still refused (clients go to the primary).
+        await Assert.ThrowsAsync<NexusClientException>(() => plain.Admin.GetStatsAsync());
+    }
+
+    [Fact]
     public async Task Client_with_both_urls_skips_the_standby()
     {
         var standby = StartStandby();

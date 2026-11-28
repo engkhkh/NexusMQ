@@ -387,6 +387,26 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   coverlet.collector) were removed. Run the tests with `dotnet test --project tests/NexusMQ.Tests` or Visual Studio 2026's Test Explorer.
 - CI writes the results as TRX with xUnit's own reporter (`--report-xunit-trx`).
 
+## Reads from any server (Phase 22, 1.20)
+- Compared with Consul (`?stale`, with `X-Consul-LastContact` / `X-Consul-KnownLeader`) and etcd (serializable reads from a member's
+  applied state); both keep strong reads as the default and make stale reads opt-in per request. NexusMQ does the same.
+- `ReadModelStore` (Core) wraps the store a follower or standby applies committed changes to, and keeps an index (entity →
+  sequence number → state). It is built on the first stale read and then updated by every applied write, so a stats request is a
+  count, not a journal scan. Writes take a reader lock and the build takes the writer lock, so each write lands either in what the
+  build loads or in the index after it.
+- `?stale=true` on `GET` stats, topology, metrics and peek lets a follower/standby answer from it (the 503 guard lets those through;
+  access keys are checked as before). Headers `X-NexusMQ-Stale`, `X-NexusMQ-LastContact`, `X-NexusMQ-KnownLeader`; `maxStaleMs`
+  bounds the age. `RaftStatus.LeaderContactMs` tracks when the leader last reached a follower (votes no longer reset it).
+- Client `StaleReads` / `MaxStaleness`, CLI `--stale` / `--max-stale-ms`, dashboard on a follower shows its own copy (labelled,
+  leader-only columns as "—", write buttons hidden), follower metrics add `nexusmq_copy_last_contact_ms`.
+- Found while testing: the in-memory store keeps nothing (the broker holds messages), so an HA standby without durable storage has
+  no copy; stale reads are not offered there instead of answering zeros.
+- Tests (sabotage-checked): the copy's counts equal the broker's across sends, scheduling, completion, defer, dead-lettering,
+  abandon, sweep, resubmit, purge and delete/recreate, before and after the index is built; peek matches; writes during the build
+  are not lost (with the lock removed the test fails 3 of 3); on real servers a follower and a standby answer with the right
+  numbers and headers, refuse without `?stale`, honour `maxStaleMs`, check keys and still refuse writes. Checked the dashboard in
+  headless Chrome on a leader and a follower. Regression scenario `restart` checks it on every push.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -416,5 +436,7 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   dashboard, clean shutdown, self-removal) and a PreVote switch.
 - **Phase 21 (done)**: measured a planned leader restart; fixed the 30 s shutdown wait; faster client retries; regression scenario.
   Tests on xUnit 4; GitHub Actions updates (checkout 7, setup-qemu 4, build-push 7).
-- **Phase 22 (next)**: read-only queries (peek, stats) on followers, so dashboards and monitoring don't all load the leader.
+- **Phase 22 (done)**: reads from any server (`?stale`, like Consul and etcd): stats, topology, metrics and peek on followers
+  and standbys; client, CLI and dashboard.
+- **Phase 23 (next)**: a Grafana/Prometheus setup for a 3-server cluster (scrape all servers, leader and lag panels, alerts).
 - **Later**: a published benchmark on proper hardware.

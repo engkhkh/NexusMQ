@@ -74,3 +74,6 @@ again as `Primary` while the other server is primary.
 - Primary: `standbys` in `GET /api/replication/status` lists connected standbys and how far they have been sent.
 - Standby: compare `position` with `primaryPosition`, and watch `secondsSinceContact`.
 - Alert when a standby has been disconnected for longer than you are comfortable running without a spare.
+- The standby can answer read-only requests from its own copy: `?stale=true` on stats, topology, metrics and peek (client:
+  `StaleReads`, CLI: `--stale`). See "Reading from any server" in `docs/CLUSTER.md`. Not with in-memory storage, where the standby
+  keeps no copy to read from.
