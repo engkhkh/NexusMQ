@@ -249,7 +249,7 @@ public sealed class NexusNode : IDisposable
     /// </summary>
     internal NexusReads Reads(HttpContext http)
     {
-        if (_broker is { } broker) return new NexusReads(broker, null, null);
+        if (_broker is { } broker) return new NexusReads(broker, null, null, Raft);
         if (_readModel is null || !WantsStale(http)) _ = Broker; // throws Standby, as before
         var age = StaleForMs();
         var h = http.Response.Headers;
@@ -257,7 +257,7 @@ public sealed class NexusNode : IDisposable
         h["X-NexusMQ-LastContact"] = age?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "never";
         h["X-NexusMQ-KnownLeader"] = (IsCluster ? Raft!.Status().LeaderId is not null : ConnectedToPrimary) ? "true" : "false";
         h["X-NexusMQ-Role"] = RoleName.ToLowerInvariant();
-        return new NexusReads(null, _readModel, age);
+        return new NexusReads(null, _readModel, age, Raft);
     }
     internal IMessageStore Store => _store;
     internal NexusAuthorizer Authorizer => _auth;
@@ -491,12 +491,14 @@ internal static class NexusReplicationStream
 /// answers its peers; if the hand-over fails the others elect a leader as usual.
 /// </summary>
 /// <summary>A read-only view: the live broker (leader/primary) or this server's own copy (stale read on a follower/standby).</summary>
-internal sealed class NexusReads(Broker? broker, ReadModelStore? copy, long? staleForMs)
+internal sealed class NexusReads(Broker? broker, ReadModelStore? copy, long? staleForMs, NexusMQ.Core.Cluster.RaftNode? raft = null)
 {
     public List<EntityStats> GetStats() => broker?.GetStats() ?? copy!.GetStats();
     public TopologySnapshot GetTopology() => broker?.GetTopology() ?? copy!.GetTopology();
     public List<BrokerMessage> Peek(string path, long from, int max) => broker?.Peek(path, from, max) ?? copy!.Peek(path, from, max);
-    public string RenderMetrics() => broker is not null ? PrometheusExporter.Render(broker) : PrometheusExporter.RenderCopy(copy!.GetStats(), staleForMs);
+    public string RenderMetrics() =>
+        (broker is not null ? PrometheusExporter.Render(broker) : PrometheusExporter.RenderCopy(copy!.GetStats(), staleForMs))
+        + (raft is null ? "" : PrometheusExporter.RenderCluster(raft.Status()));
 }
 
 internal static class NexusShutdown

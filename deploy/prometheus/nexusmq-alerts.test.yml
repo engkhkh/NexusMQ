@@ -1,0 +1,143 @@
+# Unit tests for nexusmq-alerts.yml:  promtool test rules nexusmq-alerts.test.yml   (run in CI)
+rule_files:
+  - nexusmq-alerts.yml
+evaluation_interval: 15s
+
+tests:
+  # A healthy cluster: no alerts.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="nexusmq",instance="n1"}'
+        values: '1x20'
+      - series: 'up{job="nexusmq",instance="n2"}'
+        values: '1x20'
+      - series: 'nexusmq_raft_is_leader{instance="n1"}'
+        values: '1x20'
+      - series: 'nexusmq_raft_is_leader{instance="n2"}'
+        values: '0x20'
+      - series: 'nexusmq_raft_voters_reachable{instance="n1"}'
+        values: '3x20'
+      - series: 'nexusmq_raft_majority{instance="n1"}'
+        values: '2x20'
+      - series: 'nexusmq_raft_voters{instance="n1"}'
+        values: '3x20'
+      - series: 'nexusmq_raft_peer_entries_behind{instance="n1",peer="n2"}'
+        values: '0x20'
+      - series: 'nexusmq_raft_leader_contact_ms{instance="n2"}'
+        values: '120x20'
+      - series: 'nexusmq_raft_elections_started_total{instance="n1"}'
+        values: '1x20'
+    alert_rule_test:
+      - { eval_time: 5m, alertname: NexusMQServerDown, exp_alerts: [] }
+      - { eval_time: 5m, alertname: NexusMQNoLeader, exp_alerts: [] }
+      - { eval_time: 5m, alertname: NexusMQMoreThanOneLeader, exp_alerts: [] }
+      - { eval_time: 5m, alertname: NexusMQQuorumAtRisk, exp_alerts: [] }
+      - { eval_time: 5m, alertname: NexusMQFollowerLagging, exp_alerts: [] }
+      - { eval_time: 5m, alertname: NexusMQFollowerOutOfContact, exp_alerts: [] }
+      - { eval_time: 5m, alertname: NexusMQFrequentElections, exp_alerts: [] }
+
+  # One server down: it is reported, and the leader is left with exactly a majority.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="nexusmq",instance="n3"}'
+        values: '1 1 0x10'
+      - series: 'nexusmq_raft_is_leader{instance="n1"}'
+        values: '1x12'
+      - series: 'nexusmq_raft_voters_reachable{instance="n1"}'
+        values: '3 3 2x10'
+      - series: 'nexusmq_raft_majority{instance="n1"}'
+        values: '2x12'
+      - series: 'nexusmq_raft_voters{instance="n1"}'
+        values: '3x12'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: NexusMQServerDown
+        exp_alerts: []                     # not for a minute yet
+      - eval_time: 2m30s
+        alertname: NexusMQServerDown
+        exp_alerts:
+          - exp_labels: { severity: warning, job: nexusmq, instance: n3 }
+            exp_annotations:
+              summary: "NexusMQ server n3 is not answering"
+              description: "Prometheus could not scrape it for 1 minute. The others keep working while a majority is up."
+      - eval_time: 2m30s
+        alertname: NexusMQQuorumAtRisk
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "One more NexusMQ server failure would stop writes"
+              description: "The leader reaches 2 voters, exactly the majority. Bring the missing server back."
+
+  # No leader at all (also when no server reports anything), and two leaders for too long.
+  - interval: 15s
+    input_series:
+      - series: 'nexusmq_raft_is_leader{instance="n1"}'
+        values: '0x8 1 1 1 1 1 1 1 1'
+      - series: 'nexusmq_raft_is_leader{instance="n2"}'
+        values: '0x8 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: NexusMQNoLeader
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "The NexusMQ cluster has no leader"
+              description: "No server has led for 30 s, so nothing can be sent or received. Usually too few servers are up for a majority."
+      - eval_time: 4m                     # two leaders from 2m15s, alert after 1 minute
+        alertname: NexusMQMoreThanOneLeader
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "More than one NexusMQ server says it leads"
+              description: "This can show for a moment around an election; for a minute it is not expected. Check the servers' terms."
+  - interval: 15s
+    input_series: []
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: NexusMQNoLeader
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "The NexusMQ cluster has no leader"
+              description: "No server has led for 30 s, so nothing can be sent or received. Usually too few servers are up for a majority."
+
+  # A lagging follower, a cut-off follower, frequent elections, dead letters.
+  - interval: 15s
+    input_series:
+      - series: 'nexusmq_raft_peer_entries_behind{instance="n1",peer="n3"}'
+        values: '5000x20'
+      - series: 'nexusmq_raft_leader_contact_ms{instance="n3"}'
+        values: '9000x20'
+      - series: 'nexusmq_raft_elections_started_total{instance="n2"}'
+        values: '1 2 3 4 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5'
+      - series: 'nexusmq_messages_deadlettered_total{instance="n1",entity="orders"}'
+        values: '0 0 0 2 2 2 2 2 2 2 2'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NexusMQFollowerLagging
+        exp_alerts:
+          - exp_labels: { severity: warning, peer: n3 }
+            exp_annotations:
+              summary: "NexusMQ server n3 is 5000 entries behind the leader"
+              description: "It keeps falling behind (slow disk or network?). It will catch up by snapshot if it falls too far."
+      - eval_time: 3m
+        alertname: NexusMQFollowerOutOfContact
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: n3 }
+            exp_annotations:
+              summary: "NexusMQ server n3 has not heard from the leader for over 5 s"
+              description: "It is cut off from the leader. Its stale reads are getting old, and it cannot help confirm writes."
+      - eval_time: 2m
+        alertname: NexusMQFrequentElections
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "NexusMQ held more than 3 elections in 15 minutes"
+              description: "Leaders keep changing (servers restarting, or an unstable network). Planned hand-overs are not counted."
+      - eval_time: 2m
+        alertname: NexusMQDeadLetters
+        exp_alerts:
+          - exp_labels: { severity: info, entity: orders }
+            exp_annotations:
+              summary: "Messages were dead-lettered in orders"
+              description: "2 in the last 10 minutes. Look at the dead-letter queue in the dashboard."

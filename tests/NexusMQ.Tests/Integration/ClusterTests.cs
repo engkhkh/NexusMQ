@@ -250,8 +250,21 @@ public sealed class ClusterTests : IDisposable
         Assert.Equal(leaderPeek.Select(m => m.SequenceNumber), followerPeek.EnumerateArray().Select(m => m.GetProperty("sequenceNumber").GetInt64()));
         Assert.Contains("\"reads\"", await (await Get(follower, "/api/topology?stale=true")).Content.ReadAsStringAsync());
         var metrics = await (await Get(follower, "/api/metrics?stale=true")).Content.ReadAsStringAsync();
-        Assert.Contains("nexusmq_entity_active_messages{entity=\"reads\",kind=\"queue\"} 5", metrics);
+        Assert.Contains("nexusmq_entity_active_messages{entity=\"reads\",kind=\"queue\",copy=\"true\"} 5", metrics); // counted once by dashboards
         Assert.Contains("nexusmq_copy_last_contact_ms ", metrics);
+        // Raft state for the cluster dashboard and alerts, on every server.
+        Assert.Contains("nexusmq_raft_is_leader 0", metrics);
+        Assert.Contains($"nexusmq_node_info{{node=\"{follower}\",role=\"follower\",voter=\"true\"}} 1", metrics);
+        Assert.Matches(@"nexusmq_raft_leader_contact_ms [0-9]+\n", metrics);
+        Assert.DoesNotContain("nexusmq_raft_peer_entries_behind", metrics); // only the leader knows the others' positions
+        var leaderMetrics = await (await Get(leader, "/api/metrics")).Content.ReadAsStringAsync();
+        Assert.Contains("nexusmq_raft_is_leader 1", leaderMetrics);
+        Assert.Contains("nexusmq_entity_active_messages{entity=\"reads\",kind=\"queue\"} 5", leaderMetrics); // no copy label
+        Assert.Contains("nexusmq_raft_voters 3", leaderMetrics);
+        Assert.Contains("nexusmq_raft_majority 2", leaderMetrics);
+        Assert.Contains("nexusmq_raft_voters_reachable 3", leaderMetrics);
+        foreach (var peer in _ports.Keys.Where(id => id != leader))
+            Assert.Contains($"nexusmq_raft_peer_entries_behind{{peer=\"{peer}\"}} ", leaderMetrics);
 
         // The leader answers ?stale from its broker, as usual (not marked stale).
         var fromLeader = await Get(leader, "/api/stats?stale=true");

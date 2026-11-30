@@ -65,12 +65,63 @@ public static class PrometheusExporter
             sb.Append("# HELP ").Append(name).Append(' ').AppendLine(help);
             sb.Append("# TYPE ").Append(name).AppendLine(" gauge");
             foreach (var s in stats)
-                sb.Append(name).Append("{entity=\"").Append(Escape(s.Path)).Append("\",kind=\"").Append(s.Kind).Append("\"} ")
+                // copy="true": a follower's or standby's own copy, so dashboards can count each queue once (copy!="true").
+                sb.Append(name).Append("{entity=\"").Append(Escape(s.Path)).Append("\",kind=\"").Append(s.Kind).Append("\",copy=\"true\"} ")
                   .AppendLine(pick(s).ToString(CultureInfo.InvariantCulture));
         }
         sb.AppendLine("# HELP nexusmq_copy_last_contact_ms Milliseconds since this server last heard from the leader (-1: never).");
         sb.AppendLine("# TYPE nexusmq_copy_last_contact_ms gauge");
         sb.Append("nexusmq_copy_last_contact_ms ").AppendLine((staleForMs ?? -1).ToString(CultureInfo.InvariantCulture));
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Raft state of this server, appended to /api/metrics on every cluster member (leader and followers alike), so one
+    /// Prometheus job over all servers shows who leads, how far each server is, and how often elections happen.
+    /// </summary>
+    /// <param name="st">This server's Raft status.</param>
+    /// <param name="unreachableAfterMs">A follower the leader has not heard from for this long counts as unreachable (dashboard: 5 s).</param>
+    public static string RenderCluster(NexusMQ.Core.Cluster.RaftStatus st, long unreachableAfterMs = 5000)
+    {
+        var sb = new StringBuilder();
+        var inv = CultureInfo.InvariantCulture;
+        void Metric(string name, string type, string help, IEnumerable<(string Labels, long Value)> values)
+        {
+            sb.Append("# HELP ").Append(name).Append(' ').AppendLine(help);
+            sb.Append("# TYPE ").Append(name).Append(' ').AppendLine(type);
+            foreach (var (labels, value) in values)
+                sb.Append(name).Append(labels.Length == 0 ? "" : "{" + labels + "}").Append(' ').AppendLine(value.ToString(inv));
+        }
+        void One(string name, string type, string help, long value) => Metric(name, type, help, [("", value)]);
+
+        var leader = st.Role == NexusMQ.Core.Cluster.RaftRole.Leader;
+        Metric("nexusmq_node_info", "gauge", "This server: its cluster id and current role (always 1).",
+            [($"node=\"{Escape(st.NodeId)}\",role=\"{st.Role.ToString().ToLowerInvariant()}\",voter=\"{(st.IsVoter ? "true" : "false")}\"", 1)]);
+        One("nexusmq_raft_is_leader", "gauge", "1 if this server is the cluster leader and ready to serve, else 0.", leader && st.LeaderReady ? 1 : 0);
+        One("nexusmq_raft_has_leader", "gauge", "1 if this server knows a leader (itself or another), else 0.", st.LeaderId is null ? 0 : 1);
+        One("nexusmq_raft_term", "gauge", "Current Raft term (rises with every election).", st.Term);
+        One("nexusmq_raft_last_log_index", "gauge", "Index of the last entry in this server's log.", st.LastLogIndex);
+        One("nexusmq_raft_commit_index", "gauge", "Highest entry known to be stored on a majority.", st.CommitIndex);
+        One("nexusmq_raft_applied_index", "gauge", "Highest entry applied to this server's store.", st.LastApplied);
+        One("nexusmq_raft_leader_contact_ms", "gauge", "Follower: milliseconds since the leader last reached it (-1: never, or this is the leader).",
+            st.LeaderContactMs ?? -1);
+        One("nexusmq_raft_prevote_rounds_total", "counter", "PreVote rounds this server ran (its election timer expired).", st.PreVoteRounds);
+        One("nexusmq_raft_elections_started_total", "counter", "Real elections this server started (each raises the term).", st.ElectionsStarted);
+        One("nexusmq_raft_transfers_in_total", "counter", "Leadership hand-overs this server received.", st.TransfersIn);
+        One("nexusmq_raft_transfers_out_total", "counter", "Leadership hand-overs this server gave.", st.TransfersOut);
+        if (leader)
+        {
+            var peers = st.Members.Where(m => m.Id != st.NodeId).ToList();
+            var reachable = 1 + peers.Count(p => st.PeerLastContactMs.GetValueOrDefault(p.Id) is { } ms && ms <= unreachableAfterMs);
+            One("nexusmq_raft_voters", "gauge", "Leader: voting members, itself included.", st.Members.Count);
+            One("nexusmq_raft_majority", "gauge", "Leader: votes needed for a majority.", st.Members.Count / 2 + 1);
+            One("nexusmq_raft_voters_reachable", "gauge", "Leader: voters heard from recently, itself included. At the majority, one more failure stops writes.", reachable);
+            var all = peers.Concat(st.Learners).ToList();
+            Metric("nexusmq_raft_peer_entries_behind", "gauge", "Leader: log entries each other server still lacks.",
+                all.Select(p => ($"peer=\"{Escape(p.Id)}\"", Math.Max(0, st.LastLogIndex - st.PeerMatchIndex.GetValueOrDefault(p.Id)))));
+            Metric("nexusmq_raft_peer_last_contact_ms", "gauge", "Leader: milliseconds since each other server last answered (-1: never).",
+                all.Select(p => ($"peer=\"{Escape(p.Id)}\"", st.PeerLastContactMs.GetValueOrDefault(p.Id) ?? -1)));
+        }
         return sb.ToString();
     }
 

@@ -1,5 +1,6 @@
-# Three NexusMQ servers forming a Raft cluster. A write is confirmed only once 2 of 3 have it.
+# Three NexusMQ servers forming a Raft cluster, with Prometheus and Grafana. A write is confirmed only once 2 of 3 have it.
 #   docker compose -f docker-compose.cluster.yml up -d --build
+# Grafana: http://localhost:3000 (admin / admin): "NexusMQ cluster" dashboard. Prometheus: http://localhost:9090 (Alerts tab).
 # Clients:  new NexusClient("http://localhost:5680,http://localhost:5681,http://localhost:5682", key)
 #           nexusmq --url http://localhost:5680,http://localhost:5681,http://localhost:5682 --key change-me replication status
 # Change NEXUSMQ_API_KEY and NEXUSMQ_CLUSTER_SECRET before exposing anything. See docs/CLUSTER.md.
@@ -12,11 +13,15 @@ x-cluster-env: &cluster
   NexusMQ__Cluster__Nodes__1__Url: http://nexusmq-2:5680
   NexusMQ__Cluster__Nodes__2__Id: n3
   NexusMQ__Cluster__Nodes__2__Url: http://nexusmq-3:5680
+  # Prometheus' key: Monitor right only. Must match deploy/prometheus/prometheus-cluster.yml.
+  NexusMQ__AccessKeys__0__Name: prometheus
+  NexusMQ__AccessKeys__0__Key: metrics-key
+  NexusMQ__AccessKeys__0__Rights: Monitor
 
 services:
   nexusmq-1:
     build: .
-    image: nexusmq:1.20.0
+    image: nexusmq:1.21.0
     ports: ["5680:5680"]
     volumes: [nexusmq-1-data:/data]
     environment:
@@ -25,7 +30,7 @@ services:
     restart: unless-stopped
 
   nexusmq-2:
-    image: nexusmq:1.20.0
+    image: nexusmq:1.21.0
     depends_on: [nexusmq-1]
     ports: ["5681:5680"]
     volumes: [nexusmq-2-data:/data]
@@ -35,13 +40,35 @@ services:
     restart: unless-stopped
 
   nexusmq-3:
-    image: nexusmq:1.20.0
+    image: nexusmq:1.21.0
     depends_on: [nexusmq-1]
     ports: ["5682:5680"]
     volumes: [nexusmq-3-data:/data]
     environment:
       <<: *cluster
       NexusMQ__Cluster__NodeId: n3
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./deploy/prometheus/prometheus-cluster.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/nexusmq-alerts.yml:/etc/prometheus/nexusmq-alerts.yml:ro
+    ports: ["9090:9090"]
+    depends_on: [nexusmq-1, nexusmq-2, nexusmq-3]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/nexusmq-cluster.json
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
     restart: unless-stopped
 
 volumes:

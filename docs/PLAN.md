@@ -407,6 +407,19 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   numbers and headers, refuse without `?stale`, honour `maxStaleMs`, check keys and still refuse writes. Checked the dashboard in
   headless Chrome on a leader and a follower. Regression scenario `restart` checks it on every push.
 
+## Monitoring a cluster (Phase 23, 1.21)
+- `/api/metrics` adds each server's Raft state (`PrometheusExporter.RenderCluster`): role and node id, leader flag, term, log,
+  commit and applied positions, leader-contact age, PreVote/election/hand-over counters; on the leader also voters, majority,
+  reachable voters and per-server lag and contact. Followers' queue gauges carry `copy="true"`.
+- `docker-compose.cluster.yml` gains Prometheus (`prometheus-cluster.yml`: all servers, Monitor key, `stale=true`, alert rules) and
+  Grafana (new "NexusMQ cluster" dashboard as home). The single-server dashboard's gauges now select `copy!="true"`, so it is
+  right in a cluster too (it would have counted each queue three times).
+- Eight alerts with `promtool` unit tests for each (firing and not firing).
+- Found while checking against real servers: without `stale=true` Prometheus gets 503 from followers and marks them down.
+- No Docker or Prometheus in the build sandbox (release downloads and the Go module mirror are blocked), so locally the real
+  servers' `/api/metrics` were parsed with the official Prometheus Python parser and every metric the dashboards and alerts use was
+  checked to exist. The full stack runs in CI (`scripts/check-monitoring.sh`, also usable locally): see `docs/CLUSTER.md`.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -438,5 +451,7 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   Tests on xUnit 4; GitHub Actions updates (checkout 7, setup-qemu 4, build-push 7).
 - **Phase 22 (done)**: reads from any server (`?stale`, like Consul and etcd): stats, topology, metrics and peek on followers
   and standbys; client, CLI and dashboard.
-- **Phase 23 (next)**: a Grafana/Prometheus setup for a 3-server cluster (scrape all servers, leader and lag panels, alerts).
+- **Phase 23 (done)**: monitoring a cluster: Raft metrics on every server, Prometheus + Grafana in the cluster compose file,
+  cluster dashboard, eight tested alerts, end-to-end check in CI.
+- **Phase 24 (next)**: Alertmanager in the compose file with an example route (e-mail or webhook), so alerts reach someone.
 - **Later**: a published benchmark on proper hardware.

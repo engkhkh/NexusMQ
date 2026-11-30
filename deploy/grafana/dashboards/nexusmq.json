@@ -23,10 +23,10 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(nexusmq_entity_active_messages, entity)",
+          "query": "label_values(nexusmq_entity_active_messages{copy!=\"true\"}, entity)",
           "refId": "entity"
         },
-        "definition": "label_values(nexusmq_entity_active_messages, entity)",
+        "definition": "label_values(nexusmq_entity_active_messages{copy!=\"true\"}, entity)",
         "includeAll": true,
         "multi": true,
         "allValue": ".*",
@@ -182,7 +182,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "sum(nexusmq_entity_active_messages{entity=~\"$entity\"})"
+          "expr": "sum(nexusmq_entity_active_messages{copy!=\"true\",entity=~\"$entity\"})"
         }
       ]
     },
@@ -235,7 +235,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "sum(nexusmq_entity_deadletter_messages{entity=~\"$entity\"})"
+          "expr": "sum(nexusmq_entity_deadletter_messages{copy!=\"true\",entity=~\"$entity\"})"
         }
       ]
     },
@@ -335,7 +335,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "nexusmq_entity_active_messages{entity=~\"$entity\"}",
+          "expr": "nexusmq_entity_active_messages{copy!=\"true\",entity=~\"$entity\"}",
           "legendFormat": "{{entity}}"
         }
       ]
@@ -381,7 +381,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "nexusmq_entity_locked_messages{entity=~\"$entity\"}",
+          "expr": "nexusmq_entity_locked_messages{copy!=\"true\",entity=~\"$entity\"}",
           "legendFormat": "{{entity}}"
         }
       ]
@@ -427,7 +427,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "nexusmq_entity_deadletter_messages{entity=~\"$entity\"}",
+          "expr": "nexusmq_entity_deadletter_messages{copy!=\"true\",entity=~\"$entity\"}",
           "legendFormat": "{{entity}}"
         }
       ]
@@ -546,7 +546,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "nexusmq_entity_scheduled_messages{entity=~\"$entity\"}",
+          "expr": "nexusmq_entity_scheduled_messages{copy!=\"true\",entity=~\"$entity\"}",
           "legendFormat": "{{entity}} scheduled"
         },
         {
@@ -555,7 +555,7 @@
             "uid": "prometheus"
           },
           "refId": "B",
-          "expr": "nexusmq_entity_locked_sessions{entity=~\"$entity\"}",
+          "expr": "nexusmq_entity_locked_sessions{copy!=\"true\",entity=~\"$entity\"}",
           "legendFormat": "{{entity}} sessions"
         }
       ]

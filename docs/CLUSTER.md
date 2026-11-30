@@ -48,7 +48,8 @@ Every server gets the same member list, the same cluster secret and the same `Ap
 
 `Nodes` is only the **starting** membership. After the first election the membership lives in the Raft log and is changed at runtime (below).
 
-Docker: `docker compose -f docker-compose.cluster.yml up -d --build` starts n1, n2 and n3 on ports 5680–5682.
+Docker: `docker compose -f docker-compose.cluster.yml up -d --build` starts n1, n2 and n3 on ports 5680–5682, plus Prometheus and
+Grafana (see Monitoring below).
 
 ## Adding and removing servers (no restart, no downtime)
 
@@ -182,6 +183,41 @@ from its own copy, labelled, with the write buttons hidden), point Prometheus at
 (a follower's metrics add `nexusmq_copy_last_contact_ms`), or `nexusmq --url http://mq-2:5680 --stale stats`.
 Writes and receives always go to the leader; `?stale` on them changes nothing. This is the same idea as Consul's `stale`
 consistency mode and etcd's serializable reads. The leader answers `?stale` requests normally, from its broker.
+
+## Monitoring with Prometheus and Grafana
+
+`docker compose -f docker-compose.cluster.yml up -d --build` now also starts Prometheus (http://localhost:9090) and Grafana
+(http://localhost:3000, admin / admin), with the **NexusMQ cluster** dashboard as Grafana's home page.
+
+- **Prometheus** (`deploy/prometheus/prometheus-cluster.yml`) scrapes every server with a Monitor-only key and `stale=true`, so
+  followers answer from their own copy instead of sending Prometheus to the leader. Their queue numbers carry `copy="true"`; the
+  dashboards select `copy!="true"`, so each queue is counted once (the leader's numbers).
+- **Every server** adds its Raft state to `/api/metrics`: `nexusmq_node_info{node,role,voter}`, `nexusmq_raft_is_leader`,
+  `_has_leader`, `_term`, `_last_log_index`, `_commit_index`, `_applied_index`, `_leader_contact_ms`, and the counters
+  `_prevote_rounds_total`, `_elections_started_total`, `_transfers_in_total`, `_transfers_out_total`. **The leader** adds
+  `nexusmq_raft_voters`, `_majority`, `_voters_reachable` and per other server `_peer_entries_behind{peer}` and
+  `_peer_last_contact_ms{peer}`.
+- **The dashboard** shows the leader, servers up, voters reachable against the majority, term, elections and hand-overs, the
+  leader over time, replication lag, contact age, log positions, and the messages (in/s, completed/s, waiting, dead letters, backlog).
+- **Alerts** (`deploy/prometheus/nexusmq-alerts.yml`, in Prometheus' Alerts tab; send them on with an Alertmanager):
+
+| Alert | When |
+|---|---|
+| NexusMQServerDown | a server has not answered for 1 minute |
+| NexusMQNoLeader | no server has led for 30 s (nothing can be sent or received) |
+| NexusMQMoreThanOneLeader | two servers have said they lead for a minute |
+| NexusMQQuorumAtRisk | the leader reaches exactly a majority: one more failure stops writes |
+| NexusMQFollowerLagging | a server has been over 1,000 entries behind for 2 minutes |
+| NexusMQFollowerOutOfContact | a server has not heard from the leader for over 5 s, for a minute |
+| NexusMQFrequentElections | more than 3 elections in 15 minutes (hand-overs not counted) |
+| NexusMQDeadLetters | messages were dead-lettered in an entity in the last 10 minutes |
+
+- **Checked end to end** by `scripts/check-monitoring.sh` (CI runs it on every push): the alert rules' unit tests
+  (`deploy/prometheus/nexusmq-alerts.test.yml`, `promtool test rules`), all three servers scraped, one leader, a queue counted
+  once, every dashboard query valid, Grafana reaching Prometheus, then the leader stopped: it hands over, NexusMQServerDown and
+  NexusMQQuorumAtRisk fire, NexusMQNoLeader does not, and both clear when it is back.
+- Your own Prometheus: copy the scrape job (targets: your servers, `params: { apiKey: [...], stale: ["true"] }`) and the rules file,
+  and import both dashboards from `deploy/grafana/dashboards`.
 
 ## Guarantees and limits
 

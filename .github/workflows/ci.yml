@@ -214,6 +214,16 @@ jobs:
           name: packages
           path: artifacts/*
 
+  monitoring:
+    name: Monitoring (3 servers + Prometheus + Grafana)
+    needs: build-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start the cluster stack and check monitoring end to end
+        run: bash scripts/check-monitoring.sh
+
   docker:
     name: Docker image builds
     needs: build-test

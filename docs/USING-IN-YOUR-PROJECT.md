@@ -174,7 +174,7 @@ older servers too: a server before 1.12 refuses the binary send once and the cli
 
 ## Monitoring
 - Prometheus: scrape `http://<server>/api/metrics`. In a cluster, scrape every server with `?stale=true` (followers answer from their
-  own copy).
+  own copy); `docker-compose.cluster.yml` comes with Prometheus, alert rules and a Grafana cluster dashboard (`docs/CLUSTER.md`).
 - A monitoring app that should not load the leader: `new NexusClientOptions { StaleReads = true }` and the URL of a follower; stats,
   topology and peek are then answered by that server (locked counts and totals are only on the leader).
 - OpenTelemetry: `builder.Services.AddOpenTelemetry().WithMetrics(m => m.AddMeter("NexusMQ"))` in the app that hosts the broker.
