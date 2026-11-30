@@ -258,6 +258,8 @@ public sealed class ClusterTests : IDisposable
         Assert.Matches(@"nexusmq_raft_leader_contact_ms [0-9]+\n", metrics);
         Assert.DoesNotContain("nexusmq_raft_peer_entries_behind", metrics); // only the leader knows the others' positions
         var leaderMetrics = await (await Get(leader, "/api/metrics")).Content.ReadAsStringAsync();
+        Assert.DoesNotContain('\r', metrics);       // the text format is "\n"-separated (Windows wrote "\r\n" before 1.21)
+        Assert.DoesNotContain('\r', leaderMetrics);
         Assert.Contains("nexusmq_raft_is_leader 1", leaderMetrics);
         Assert.Contains("nexusmq_entity_active_messages{entity=\"reads\",kind=\"queue\"} 5", leaderMetrics); // no copy label
         Assert.Contains("nexusmq_raft_voters 3", leaderMetrics);

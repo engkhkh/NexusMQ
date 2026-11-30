@@ -34,20 +34,20 @@ public static class PrometheusExporter
         var totals = broker.Metrics.Totals;
         foreach (var (metric, name, help) in Counters)
         {
-            sb.Append("# HELP ").Append(name).Append(' ').AppendLine(help);
-            sb.Append("# TYPE ").Append(name).AppendLine(" counter");
+            sb.Append("# HELP ").Append(name).Append(' ').Line(help);
+            sb.Append("# TYPE ").Append(name).Line(" counter");
             foreach (var ((m, entity), value) in totals.Where(kv => kv.Key.Metric == metric).OrderBy(kv => kv.Key.Entity))
-                sb.Append(name).Append("{entity=\"").Append(Escape(entity)).Append("\"} ").AppendLine(value.ToString(CultureInfo.InvariantCulture));
+                sb.Append(name).Append("{entity=\"").Append(Escape(entity)).Append("\"} ").Line(value.ToString(CultureInfo.InvariantCulture));
         }
 
         var stats = broker.GetStats();
         foreach (var (name, help, pick) in Gauges)
         {
-            sb.Append("# HELP ").Append(name).Append(' ').AppendLine(help);
-            sb.Append("# TYPE ").Append(name).AppendLine(" gauge");
+            sb.Append("# HELP ").Append(name).Append(' ').Line(help);
+            sb.Append("# TYPE ").Append(name).Line(" gauge");
             foreach (var s in stats)
                 sb.Append(name).Append("{entity=\"").Append(Escape(s.Path)).Append("\",kind=\"").Append(s.Kind).Append("\"} ")
-                  .AppendLine(pick(s).ToString(CultureInfo.InvariantCulture));
+                  .Line(pick(s).ToString(CultureInfo.InvariantCulture));
         }
         return sb.ToString();
     }
@@ -62,16 +62,16 @@ public static class PrometheusExporter
         foreach (var (name, help, pick) in Gauges)
         {
             if (name is "nexusmq_entity_locked_messages" or "nexusmq_entity_locked_sessions") continue; // only the leader knows
-            sb.Append("# HELP ").Append(name).Append(' ').AppendLine(help);
-            sb.Append("# TYPE ").Append(name).AppendLine(" gauge");
+            sb.Append("# HELP ").Append(name).Append(' ').Line(help);
+            sb.Append("# TYPE ").Append(name).Line(" gauge");
             foreach (var s in stats)
                 // copy="true": a follower's or standby's own copy, so dashboards can count each queue once (copy!="true").
                 sb.Append(name).Append("{entity=\"").Append(Escape(s.Path)).Append("\",kind=\"").Append(s.Kind).Append("\",copy=\"true\"} ")
-                  .AppendLine(pick(s).ToString(CultureInfo.InvariantCulture));
+                  .Line(pick(s).ToString(CultureInfo.InvariantCulture));
         }
-        sb.AppendLine("# HELP nexusmq_copy_last_contact_ms Milliseconds since this server last heard from the leader (-1: never).");
-        sb.AppendLine("# TYPE nexusmq_copy_last_contact_ms gauge");
-        sb.Append("nexusmq_copy_last_contact_ms ").AppendLine((staleForMs ?? -1).ToString(CultureInfo.InvariantCulture));
+        sb.Line("# HELP nexusmq_copy_last_contact_ms Milliseconds since this server last heard from the leader (-1: never).");
+        sb.Line("# TYPE nexusmq_copy_last_contact_ms gauge");
+        sb.Append("nexusmq_copy_last_contact_ms ").Line((staleForMs ?? -1).ToString(CultureInfo.InvariantCulture));
         return sb.ToString();
     }
 
@@ -87,10 +87,10 @@ public static class PrometheusExporter
         var inv = CultureInfo.InvariantCulture;
         void Metric(string name, string type, string help, IEnumerable<(string Labels, long Value)> values)
         {
-            sb.Append("# HELP ").Append(name).Append(' ').AppendLine(help);
-            sb.Append("# TYPE ").Append(name).Append(' ').AppendLine(type);
+            sb.Append("# HELP ").Append(name).Append(' ').Line(help);
+            sb.Append("# TYPE ").Append(name).Append(' ').Line(type);
             foreach (var (labels, value) in values)
-                sb.Append(name).Append(labels.Length == 0 ? "" : "{" + labels + "}").Append(' ').AppendLine(value.ToString(inv));
+                sb.Append(name).Append(labels.Length == 0 ? "" : "{" + labels + "}").Append(' ').Line(value.ToString(inv));
         }
         void One(string name, string type, string help, long value) => Metric(name, type, help, [("", value)]);
 
@@ -124,6 +124,12 @@ public static class PrometheusExporter
         }
         return sb.ToString();
     }
+
+    /// <summary>
+    /// The text format separates lines with "\n" only. AppendLine would write "\r\n" on Windows, and Prometheus does not accept
+    /// that (found by the Windows CI run of a test that read the metrics line by line).
+    /// </summary>
+    private static StringBuilder Line(this StringBuilder sb, string text) => sb.Append(text).Append('\n');
 
     private static string Escape(string v) => v.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n");
 }
