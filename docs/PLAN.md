@@ -419,6 +419,10 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
 - No Docker or Prometheus in the build sandbox (release downloads and the Go module mirror are blocked), so locally the real
   servers' `/api/metrics` were parsed with the official Prometheus Python parser and every metric the dashboards and alerts use was
   checked to exist. The full stack runs in CI (`scripts/check-monitoring.sh`, also usable locally): see `docs/CLUSTER.md`.
+  First CI run: all checks passed; after the leader was stopped, ServerDown and QuorumAtRisk fired about 70 s later (their 1-minute
+  wait) and cleared about 10 s after it was back; NoLeader stayed quiet.
+- **Found by the Windows CI run: `/api/metrics` on Windows ended every line with `\r\n`** (`StringBuilder.AppendLine`), but
+  Prometheus' text format uses `\n`. Fixed (the exporter writes `\n` itself); the cluster test now asserts there is no `\r`.
 
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
