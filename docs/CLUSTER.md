@@ -186,8 +186,9 @@ consistency mode and etcd's serializable reads. The leader answers `?stale` requ
 
 ## Monitoring with Prometheus and Grafana
 
-`docker compose -f docker-compose.cluster.yml up -d --build` now also starts Prometheus (http://localhost:9090) and Grafana
-(http://localhost:3000, admin / admin), with the **NexusMQ cluster** dashboard as Grafana's home page.
+`docker compose -f docker-compose.cluster.yml up -d --build` now also starts Prometheus (http://localhost:9090), Alertmanager
+(http://localhost:9093) and Grafana (http://localhost:3000, admin / admin), with the **NexusMQ cluster** dashboard as Grafana's
+home page.
 
 - **Prometheus** (`deploy/prometheus/prometheus-cluster.yml`) scrapes every server with a Monitor-only key and `stale=true`, so
   followers answer from their own copy instead of sending Prometheus to the leader. Their queue numbers carry `copy="true"`; the
@@ -199,7 +200,7 @@ consistency mode and etcd's serializable reads. The leader answers `?stale` requ
   `_peer_last_contact_ms{peer}`.
 - **The dashboard** shows the leader, servers up, voters reachable against the majority, term, elections and hand-overs, the
   leader over time, replication lag, contact age, log positions, and the messages (in/s, completed/s, waiting, dead letters, backlog).
-- **Alerts** (`deploy/prometheus/nexusmq-alerts.yml`, in Prometheus' Alerts tab; send them on with an Alertmanager):
+- **Alerts** (`deploy/prometheus/nexusmq-alerts.yml`; Prometheus sends them to Alertmanager, see below):
 
 | Alert | When |
 |---|---|
@@ -212,10 +213,31 @@ consistency mode and etcd's serializable reads. The leader answers `?stale` requ
 | NexusMQFrequentElections | more than 3 elections in 15 minutes (hand-overs not counted) |
 | NexusMQDeadLetters | messages were dead-lettered in an entity in the last 10 minutes |
 
+### Getting alerts to people (Alertmanager)
+
+`deploy/alertmanager/alertmanager.yml` routes what Prometheus fires:
+
+- **Every alert goes to every NexusMQ server's alert inbox** (a webhook to `POST /api/alerts/alertmanager`, with a key that has
+  only the Monitor right, sent as `Authorization: Bearer`). Each server keeps its own list in memory, outside the cluster, so
+  alerts still arrive when there is no leader, which is exactly when nothing can be written. The **dashboard shows an Alerts panel**
+  when there are any (firing first, critical first; resolved ones stay greyed for 24 h), on followers too. Also
+  `nexusmq alerts [--firing]`, `GET /api/alerts[?firing=true]` and `admin.GetAlertsAsync()`.
+- **Critical alerts** (NoLeader, MoreThanOneLeader) **also go to the `oncall` receiver**, every 30 minutes while they last. It is
+  empty: uncomment the e-mail (`email_configs`, with `smtp_*` under `global`) or Microsoft Teams (`msteamsv2_configs`, a Teams
+  Workflows webhook URL) example, or add Slack, PagerDuty, Opsgenie and so on. Keep passwords and webhook URLs in files
+  (`*_file` settings), not in the YAML.
+- Grouped by alert and server (`group_by: [alertname, instance, peer, entity]`): first notice after 10 s, changes at most once a
+  minute, reminders every 4 hours. While **NoLeader** fires, warnings are held back (every server looks behind then).
+- Check your edits with `docker compose -f docker-compose.cluster.yml exec alertmanager amtool check-config /etc/alertmanager/alertmanager.yml`.
+- Your own Alertmanager: add a `webhook_configs` entry per NexusMQ server pointing at `/api/alerts/alertmanager` with
+  `send_resolved: true` and `http_config: { authorization: { type: Bearer, credentials: <Monitor key> } }`.
+
 - **Checked end to end** by `scripts/check-monitoring.sh` (CI runs it on every push): the alert rules' unit tests
   (`deploy/prometheus/nexusmq-alerts.test.yml`, `promtool test rules`), all three servers scraped, one leader, a queue counted
   once, every dashboard query valid, Grafana reaching Prometheus, then the leader stopped: it hands over, NexusMQServerDown and
-  NexusMQQuorumAtRisk fire, NexusMQNoLeader does not, and both clear when it is back.
+  NexusMQQuorumAtRisk fire, NexusMQNoLeader does not, Alertmanager has the alert and both running servers show it firing in their
+  alert inbox; when it is back both alerts clear and the inboxes show NexusMQServerDown resolved. `amtool check-config` checks the
+  Alertmanager file.
 - Your own Prometheus: copy the scrape job (targets: your servers, `params: { apiKey: [...], stale: ["true"] }`) and the rules file,
   and import both dashboards from `deploy/grafana/dashboards`.
 

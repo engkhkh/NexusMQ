@@ -61,6 +61,7 @@ public static class NexusBrokerExtensions
             var opts = sp.GetRequiredService<IOptions<NexusServerOptions>>().Value;
             return new NexusAuditLog(opts.Durable ? Path.Combine(DataDirectory(sp, opts), "audit.log") : null);
         });
+        services.AddSingleton<NexusAlertInbox>();
         return services;
     }
 
@@ -116,6 +117,8 @@ public static class NexusBrokerExtensions
                 var staleRefused = "";
                 if (node.Role == NexusRole.Standby && path.StartsWithSegments(apiRoot, out var rest)
                     && !rest.StartsWithSegments("/health") && !rest.StartsWithSegments("/replication") && !rest.StartsWithSegments("/raft")
+                    // Alerts are kept per server, outside the cluster: they must arrive and show even with no leader.
+                    && !rest.StartsWithSegments("/alerts")
                     // Read-only requests that ask for it (?stale) are answered from this server's copy (see NexusNode.Reads).
                     && !(HttpMethods.IsGet(http.Request.Method) && IsStaleCapable(rest) && NexusNode.WantsStale(http)
                          && node.AcceptsStaleRead(http, out staleRefused)))
@@ -425,6 +428,11 @@ public static class NexusBrokerExtensions
             a.SetLimits(Caller(a, h), name, req.RequestsPerSecond, req.Burst));
 
         api.MapGet("/audit", (NexusAuditLog log, int? max, string? actor, string? result) => log.Recent(max ?? 100, actor, result));
+
+        // Alert inbox: Alertmanager's webhook (Monitor right), and the list the dashboards show. Answered by every server.
+        api.MapPost("/alerts/alertmanager", (NexusAlertInbox inbox, AlertmanagerPayload payload) =>
+            Results.Ok(new { received = inbox.Receive(payload) }));
+        api.MapGet("/alerts", (NexusAlertInbox inbox, bool? firing) => inbox.List(includeResolved: firing != true));
 
         api.MapDelete("/keys/{name}", (NexusAuthorizer a, HttpContext h, string name) =>
         {

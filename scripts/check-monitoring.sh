@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Starts docker-compose.cluster.yml (3 NexusMQ servers + Prometheus + Grafana) and checks the monitoring end to end:
+# Starts docker-compose.cluster.yml (3 NexusMQ servers + Prometheus + Alertmanager + Grafana) and checks the monitoring end to end:
 # Prometheus scrapes every server, the alert rules pass their unit tests, every Grafana panel's query works, and stopping the
-# leader hands over and raises the right alerts, which clear when it is back. Needs docker, curl, jq, python3. Run from the repo root.
+# leader hands over and raises the right alerts, which reach every running server's alert inbox and clear when it is back. Needs docker, curl, jq, python3. Run from the repo root.
 set -euo pipefail
 F=docker-compose.cluster.yml
 P=http://localhost:9090
@@ -21,6 +21,8 @@ wait_for() {
 eq() { [ "$(eval "$1")" = "$2" ]; }
 firing() { curl -fs "$P/api/v1/alerts" | jq -e --arg a "$1" '.data.alerts[] | select(.labels.alertname == $a and .state == "firing")'; }
 not_firing() { ! firing "$1"; }
+# inbox <port> <alertname> <status>: that NexusMQ server's alert inbox (fed by Alertmanager) shows the alert with that status
+inbox() { curl -fs -m 3 -H "X-Api-Key: $KEY" "localhost:$1/api/alerts" | jq -e --arg a "$2" --arg s "$3" '.[] | select(.name == $a and .status == $s)'; }
 leader_port() { for p in 5680 5681 5682; do curl -fs -m 2 "localhost:$p/api/health" 2>/dev/null | grep -q '"role":"Leader"' && { echo $p; return; }; done; }
 
 echo "== alert rules: unit tests (promtool)"
@@ -32,6 +34,7 @@ docker compose -f "$F" build
 docker compose -f "$F" up -d
 trap 'docker compose -f "$F" down -v >/dev/null 2>&1 || true' EXIT
 docker compose -f "$F" exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+docker compose -f "$F" exec -T alertmanager amtool check-config /etc/alertmanager/alertmanager.yml
 ok "Prometheus config and rule file are valid"
 wait_for "Prometheus scrapes all 3 servers" 120 eq "qv 'sum(up{job=\"nexusmq\"})'" 3
 wait_for "exactly one leader" 60 eq "qv 'sum(nexusmq_raft_is_leader)'" 1
@@ -82,10 +85,17 @@ wait_for "alert NexusMQServerDown fires" 150 firing NexusMQServerDown
 wait_for "alert NexusMQQuorumAtRisk fires (one more failure would stop writes)" 150 firing NexusMQQuorumAtRisk
 not_firing NexusMQNoLeader || fail "NexusMQNoLeader should not fire: two of three servers still lead and follow"
 ok "NexusMQNoLeader does not fire"
+wait_for "Alertmanager has the alert" 60 bash -c "curl -fs http://localhost:9093/api/v2/alerts | jq -e '.[] | select(.labels.alertname == \"NexusMQServerDown\")'"
+for p in 5680 5681 5682; do [ "$p" = "$L" ] && continue
+  wait_for "server :$p shows NexusMQServerDown firing in its alert inbox" 60 inbox $p NexusMQServerDown firing
+done
 
 echo "== start it again"
 docker compose -f "$F" start "$SVC"
 wait_for "all 3 servers scraped again" 90 eq "qv 'sum(up{job=\"nexusmq\"})'" 3
 wait_for "NexusMQServerDown clears" 90 not_firing NexusMQServerDown
 wait_for "NexusMQQuorumAtRisk clears" 90 not_firing NexusMQQuorumAtRisk
+for p in 5680 5681 5682; do [ "$p" = "$L" ] && continue
+  wait_for "server :$p shows NexusMQServerDown resolved" 120 inbox $p NexusMQServerDown resolved
+done
 echo "ALL MONITORING CHECKS PASSED"

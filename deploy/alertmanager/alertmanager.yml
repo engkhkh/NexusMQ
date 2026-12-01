@@ -1,0 +1,61 @@
+# Alertmanager for a NexusMQ cluster (docker-compose.cluster.yml). Prometheus evaluates deploy/prometheus/nexusmq-alerts.yml and
+# sends what fires here; Alertmanager groups it, holds back noise, and delivers it:
+#   * every alert, to every NexusMQ server's alert inbox (shown on each dashboard and by `nexusmq alerts`), and
+#   * critical alerts, also to the "oncall" receiver: fill in e-mail or Microsoft Teams below so a person is told.
+# Each server keeps its own inbox outside the cluster, so alerts still arrive when there is no leader. Check this file with
+#   docker compose -f docker-compose.cluster.yml exec alertmanager amtool check-config /etc/alertmanager/alertmanager.yml
+global:
+  resolve_timeout: 5m
+  # For e-mail (oncall below), set your mail server once here:
+  # smtp_smarthost: smtp.example.com:587
+  # smtp_from: nexusmq-alerts@example.com
+  # smtp_auth_username: nexusmq-alerts@example.com
+  # smtp_auth_password_file: /etc/alertmanager/smtp-password   # keep secrets out of this file
+
+route:
+  receiver: nexusmq-dashboards
+  # One notification per alert per server / follower / entity, not one per alert name.
+  group_by: [alertname, instance, peer, entity]
+  group_wait: 10s        # wait this long for related alerts before the first notification
+  group_interval: 1m     # then send changes to a group at most this often
+  repeat_interval: 4h    # and remind about alerts still firing this often
+  routes:
+    # Critical alerts (no leader, two leaders, quorum at risk): page someone, then fall through to the dashboards too.
+    - matchers: ['severity="critical"']
+      receiver: oncall
+      repeat_interval: 30m
+      continue: true
+    - receiver: nexusmq-dashboards
+
+inhibit_rules:
+  # With no leader, every server looks behind or out of contact: show the one alert that matters, not ten warnings.
+  - source_matchers: ['alertname="NexusMQNoLeader"']
+    target_matchers: ['severity="warning"']
+
+receivers:
+  - name: nexusmq-dashboards
+    webhook_configs:
+      # One entry per server: each keeps its own inbox. The key needs only the Monitor right (see docker-compose.cluster.yml).
+      - url: http://nexusmq-1:5680/api/alerts/alertmanager
+        send_resolved: true
+        http_config:
+          authorization: { type: Bearer, credentials: alerts-key }
+      - url: http://nexusmq-2:5680/api/alerts/alertmanager
+        send_resolved: true
+        http_config:
+          authorization: { type: Bearer, credentials: alerts-key }
+      - url: http://nexusmq-3:5680/api/alerts/alertmanager
+        send_resolved: true
+        http_config:
+          authorization: { type: Bearer, credentials: alerts-key }
+
+  - name: oncall
+    # Empty until you add a way to reach a person. Uncomment one (or both) and restart Alertmanager:
+    # email_configs:
+    #   - to: oncall@example.com
+    #     send_resolved: true
+    # msteamsv2_configs:   # a Teams "Workflows" webhook (Post to a channel when a webhook request is received)
+    #   - webhook_url_file: /etc/alertmanager/teams-webhook-url
+    #     send_resolved: true
+    # webhook_configs:     # or any HTTP endpoint: PagerDuty, Opsgenie, Slack, etc. have their own *_configs
+    #   - url: https://hooks.example.com/nexusmq

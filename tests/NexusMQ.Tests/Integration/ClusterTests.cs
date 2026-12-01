@@ -306,6 +306,39 @@ public sealed class ClusterTests : IDisposable
     }
 
     [Fact]
+    public async Task Alerts_reach_a_server_with_no_leader_and_show_on_it()
+    {
+        // The case alerts exist for: two of three servers are gone, so nothing can be written to the cluster.
+        var leader = await LeaderId();
+        foreach (var id in _ports.Keys.Where(id => id != leader).Take(1).Append(leader).ToList()) Kill(id);
+        var survivor = _servers.Single(kv => kv.Value is not null).Key;
+        await Task.Delay(800);
+        Assert.NotEqual(RaftRole.Leader, Status(survivor).Role);
+
+        // What Alertmanager posts (webhook v4), with the key in an Authorization: Bearer header as its http_config sends it.
+        const string body = """
+            {"version":"4","status":"firing","receiver":"nexusmq-dashboards","groupKey":"{}:{alertname=\"NexusMQNoLeader\"}","truncatedAlerts":0,
+             "alerts":[{"status":"firing","labels":{"alertname":"NexusMQNoLeader","severity":"critical"},
+                        "annotations":{"summary":"No server leads the cluster"},"startsAt":"2026-12-01T10:00:00Z",
+                        "endsAt":"0001-01-01T00:00:00Z","fingerprint":"abc123"}]}
+            """;
+        using var post = new HttpRequestMessage(HttpMethod.Post, Url(survivor) + "/api/alerts/alertmanager")
+        { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+        post.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "master");
+        var r = await new HttpClient().SendAsync(post);
+        Assert.Equal(System.Net.HttpStatusCode.OK, r.StatusCode);
+
+        using var noKey = new HttpRequestMessage(HttpMethod.Post, Url(survivor) + "/api/alerts/alertmanager")
+        { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, (await new HttpClient().SendAsync(noKey)).StatusCode);
+
+        using var c = new NexusClient(Url(survivor), "master");
+        var alert = Assert.Single(await c.Admin.GetAlertsAsync(firingOnly: true));
+        Assert.Equal(("NexusMQNoLeader", "firing", "critical", "No server leads the cluster"), (alert.Name, alert.Status, alert.Severity, alert.Summary));
+        Assert.Null(alert.EndsAt);
+    }
+
+    [Fact]
     public async Task Restarted_node_catches_up()
     {
         var leader = await LeaderId();

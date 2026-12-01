@@ -118,6 +118,13 @@ public sealed class NexusAdminClient
     public Task<NexusAccessKeyInfo> SetKeyLimitsAsync(string name, double? requestsPerSecond, int? burst = null, CancellationToken ct = default) =>
         _client.SendAsync<NexusAccessKeyInfo>(HttpMethod.Post, $"api/keys/{E(name)}/limits", new { RequestsPerSecond = requestsPerSecond, Burst = burst }, ct);
 
+    /// <summary>
+    /// Alerts this server received from Prometheus Alertmanager (firing first, then resolved within the last 24 h). Every server
+    /// keeps its own list, so this works on followers and with no leader.
+    /// </summary>
+    public Task<List<NexusAlertInfo>> GetAlertsAsync(bool firingOnly = false, CancellationToken ct = default) =>
+        _client.SendAsync<List<NexusAlertInfo>>(HttpMethod.Get, "api/alerts" + (firingOnly ? "?firing=true" : ""), null, ct);
+
     /// <summary>Recent management actions and denied requests, newest first.</summary>
     public Task<List<NexusAuditEntry>> GetAuditAsync(int max = 100, string? actor = null, string? result = null, CancellationToken ct = default)
     {

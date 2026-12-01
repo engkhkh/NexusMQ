@@ -149,6 +149,10 @@ if want keys; then
   LIMITED=0; for _ in $(seq 1 8); do [[ "$(code -X POST -H "X-Api-Key: $NEW" -H 'Content-Type: application/json' -d '[{"body":"x"}]' $K/api/send/orders)" == 429 ]] && LIMITED=$((LIMITED+1)); done
   check "rate limit answers 429 when exceeded ($LIMITED of 8 limited)" test "$LIMITED" -ge 4
   check "audit log records denied requests" bash -c "dotnet '$CLI_DLL' --url http://$K --key master audit --result denied | grep -q denied"
+  AM='{"version":"4","status":"firing","receiver":"r","alerts":[{"status":"firing","labels":{"alertname":"NexusMQDeadLetters","severity":"warning"},"annotations":{"summary":"dead letters waiting"},"startsAt":"2026-12-01T10:00:00Z","endsAt":"0001-01-01T00:00:00Z","fingerprint":"lr1"}]}'
+  check "send key cannot post alerts → 403" test "$(code -X POST -H 'Authorization: Bearer send-key' -H 'Content-Type: application/json' -d "$AM" $K/api/alerts/alertmanager)" = 403
+  check "Alertmanager webhook with a monitor key (Bearer) → 200" test "$(code -X POST -H 'Authorization: Bearer mon-key' -H 'Content-Type: application/json' -d "$AM" $K/api/alerts/alertmanager)" = 200
+  check "CLI lists the firing alert" bash -c "dotnet '$CLI_DLL' --url http://$K --key mon-key alerts --firing | grep -q 'NexusMQDeadLetters'"
   stop keys
 fi
 

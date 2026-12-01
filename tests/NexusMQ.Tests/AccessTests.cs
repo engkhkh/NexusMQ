@@ -78,5 +78,7 @@ public class AccessTests
         Assert.Equal((NexusRights.Monitor, (string?)null), NexusAuthorizer.RequirementFor("/stats", new RouteValueDictionary(), []));
         Assert.Equal(NexusRights.Monitor, NexusAuthorizer.RequirementFor("/metrics", new RouteValueDictionary(), []).Right);
         Assert.Equal(NexusRights.None, NexusAuthorizer.RequirementFor("/health", new RouteValueDictionary(), []).Right);
+        Assert.Equal((NexusRights.Monitor, (string?)null), NexusAuthorizer.RequirementFor("/alerts", new RouteValueDictionary(), []));
+        Assert.Equal((NexusRights.Monitor, (string?)null), NexusAuthorizer.RequirementFor("/alerts/alertmanager", new RouteValueDictionary(), []));
     }
 }

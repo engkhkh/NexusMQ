@@ -121,11 +121,16 @@ public sealed partial class NexusAuthorizer
     /// <summary>True when no keys exist at all: every request is allowed.</summary>
     public bool IsOpen => _configKeys.Count == 0 && _stored.Count == 0;
 
-    /// <summary>The key from the X-Api-Key header or the apiKey query parameter (for Prometheus scrapes and browsers).</summary>
+    /// <summary>
+    /// The key from the X-Api-Key header, an <c>Authorization: Bearer</c> header (what tools such as Alertmanager send), or the
+    /// apiKey query parameter (for Prometheus scrapes and browsers).
+    /// </summary>
     public static string? PresentedKey(HttpContext http)
     {
         var header = http.Request.Headers["X-Api-Key"].ToString();
         if (!string.IsNullOrEmpty(header)) return header;
+        var auth = http.Request.Headers.Authorization.ToString();
+        if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) && auth.Length > 7) return auth[7..].Trim();
         var query = http.Request.Query["apiKey"].ToString();
         return string.IsNullOrEmpty(query) ? null : query;
     }
@@ -399,6 +404,8 @@ public sealed partial class NexusAuthorizer
         if (route == "/health") return (NexusRights.None, null);
         if (route.StartsWith("/keys")) return (NexusRights.Manage, null); // key management is broker-wide
         if (route is "/stats" or "/topology" or "/metrics" or "/replication/status") return (NexusRights.Monitor, null);
+        // Alertmanager reports alerts with a Monitor key; reading them needs Monitor too.
+        if (route is "/alerts" or "/alerts/alertmanager") return (NexusRights.Monitor, null);
         return (NexusRights.Manage, null); // anything new defaults to broker-wide manage
     }
 }

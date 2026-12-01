@@ -424,6 +424,24 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
 - **Found by the Windows CI run: `/api/metrics` on Windows ended every line with `\r\n`** (`StringBuilder.AppendLine`), but
   Prometheus' text format uses `\n`. Fixed (the exporter writes `\n` itself); the cluster test now asserts there is no `\r`.
 
+## Alerts that reach someone (Phase 24, 1.22)
+- `docker-compose.cluster.yml` gains Alertmanager (port 9093); Prometheus sends its alerts there.
+- `deploy/alertmanager/alertmanager.yml`: every alert to every NexusMQ server's alert inbox; critical alerts also to an `oncall`
+  receiver with commented e-mail and Microsoft Teams (Workflows, `msteamsv2_configs`) examples; grouping, reminders, and an
+  inhibit rule (NoLeader holds back warnings).
+- **Alert inbox on every server** (`NexusAlertInbox`): `POST /api/alerts/alertmanager` takes Alertmanager's webhook (version 4),
+  `GET /api/alerts` lists them; Monitor right for both. In memory and outside Raft on purpose: the alerts that matter most
+  (no leader, quorum lost) come when nothing can be written to the cluster, so the standby guard lets `/alerts` through on
+  followers and with no leader. Keyed by fingerprint; a late "firing" retry cannot undo "resolved"; resolved alerts kept 24 h;
+  at most 500.
+- Keys may now also be sent as `Authorization: Bearer <key>` (what Alertmanager's `http_config.authorization` sends, on every
+  version; custom headers need a recent one).
+- Dashboard Alerts panel (only when there are alerts), `nexusmq alerts [--firing]`, `NexusAdminClient.GetAlertsAsync`.
+- Tests: inbox unit tests (state, out-of-order retries, label identity, order, expiry, capacity); a real server left alone with
+  no leader accepts the webhook and lists the alert, and refuses it without a key (fails if the guard exemption or Bearer support
+  is removed); live regression: a Send key gets 403, a Monitor key 200, the CLI lists it. `scripts/check-monitoring.sh` now checks
+  the Alertmanager config and that stopping the leader puts NexusMQServerDown in both running servers' inboxes, resolved after.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -457,5 +475,8 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   and standbys; client, CLI and dashboard.
 - **Phase 23 (done)**: monitoring a cluster: Raft metrics on every server, Prometheus + Grafana in the cluster compose file,
   cluster dashboard, eight tested alerts, end-to-end check in CI.
-- **Phase 24 (next)**: Alertmanager in the compose file with an example route (e-mail or webhook), so alerts reach someone.
+- **Phase 24 (done)**: Alertmanager in the cluster compose file (e-mail and Teams examples), an alert inbox on every server
+  shown on the dashboards and in the CLI, keys as Bearer tokens.
+- **Phase 25 (next)**: runbooks: a `runbook_url` on every alert pointing at a "what to do" section in the docs, and a
+  `nexusmq doctor` command that checks a cluster (leader, quorum, lag, clocks, versions, keys) and says what to fix.
 - **Later**: a published benchmark on proper hardware.

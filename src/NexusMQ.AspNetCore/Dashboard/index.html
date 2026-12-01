@@ -31,6 +31,7 @@
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align:middle; }
   .banner { background:#2a2414; border:1px solid #5a4a1c; border-radius:8px; padding:8px 12px; margin-bottom:10px; }
   .banner a { color:var(--accent); }
+  .sev-critical { color:#ff6b6b; font-weight:600; } .sev-warning { color:#f5c26b; } tr.resolved td { color:var(--muted); }
   .muted { color:var(--muted); }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
 </style>
@@ -39,6 +40,10 @@
 <header><h1>NexusMQ</h1><span>RabbitMQ-style routing · Service Bus-style queues &amp; topics</span><span id="roleBadge" class="tag"></span><a id="metricsLink" style="margin-left:auto;color:var(--accent)" target="_blank">Prometheus metrics</a></header>
 <main>
   <div class="stack">
+    <section id="alertsSection" style="display:none">
+      <h2>Alerts <span id="alertsCount" class="tag"></span></h2>
+      <table><thead><tr><th>Status</th><th>Severity</th><th>Alert</th><th>Summary</th><th>Since</th></tr></thead><tbody id="alerts"></tbody></table>
+    </section>
     <section id="clusterSection" style="display:none">
       <h2>Servers <span id="clusterMode" class="tag"></span></h2>
       <div id="clusterBanner" class="banner" style="display:none"></div>
@@ -428,7 +433,21 @@ async function removeMember(id, self) {
   catch (e) { toast(e.message, true); }
   loadCluster();
 }
+// Alerts that Prometheus Alertmanager sent to this server (every server keeps its own list). Hidden until one arrives.
+async function loadAlerts() {
+  try {
+    const list = await call('GET', '/api/alerts');
+    const firing = list.filter(a => a.status === 'firing').length;
+    $('alertsSection').style.display = list.length ? '' : 'none';
+    $('alertsCount').textContent = firing ? `${firing} firing` : 'all resolved';
+    $('alerts').innerHTML = list.map(a => `<tr class="${a.status === 'firing' ? '' : 'resolved'}"><td>${esc(a.status)}</td>
+      <td class="sev-${esc(a.severity)}">${esc(a.severity || '—')}</td><td title="${esc(Object.entries(a.labels || {}).map(([k, v]) => k + '=' + v).join(', '))}">${esc(a.name)}</td>
+      <td>${esc(a.summary)}${a.description ? `<div class="muted">${esc(a.description)}</div>` : ''}</td>
+      <td>${new Date(a.status === 'firing' ? a.startsAt : (a.endsAt || a.receivedAt)).toLocaleString()}</td></tr>`).join('');
+  } catch { $('alertsSection').style.display = 'none'; } // no Monitor right, or an older server
+}
 loadCluster(); setInterval(loadCluster, 2000);
+loadAlerts(); setInterval(loadAlerts, 10000);
 loadRole(); setInterval(loadRole, 5000);
 refresh(); setInterval(refresh, 2000);
 loadKeys(); setInterval(loadKeys, 10000);

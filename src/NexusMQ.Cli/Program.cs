@@ -229,6 +229,17 @@ try
             break;
         }
 
+        case "alerts":
+        {
+            var alerts = await admin.GetAlertsAsync(a.Has("firing"), cts.Token);
+            if (json) { Out.Json(alerts, jsonOut); break; }
+            Out.Table(["STATUS", "SEVERITY", "ALERT", "SUMMARY", "SINCE"],
+                alerts.Select(x => new[] { x.Status, x.Severity, x.Name, x.Summary,
+                    (x.Status == "firing" ? x.StartsAt : x.EndsAt ?? x.ReceivedAt).ToLocalTime().ToString("g") }));
+            if (alerts.Count == 0) Console.WriteLine("(no alerts received)");
+            break;
+        }
+
         case "audit":
         {
             var entries = await admin.GetAuditAsync(int.Parse(a.Opt("max") ?? "50"), a.Opt("actor"), a.Opt("result"), cts.Token);

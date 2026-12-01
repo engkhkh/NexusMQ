@@ -9,7 +9,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Switches =
-        ["json", "session", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "move", "copy", "none"];
+        ["json", "session", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "firing", "move", "copy", "none"];
 
     private readonly List<string> _positional = [];
     private readonly List<(string Name, string? Value)> _options = [];
@@ -126,6 +126,7 @@ internal static class Help
           nexusmq keys limits <name> --rps 50 [--burst 100] | --none
           nexusmq keys rotate <name> [--grace seconds]
           nexusmq keys delete <name>
+          nexusmq alerts [--firing]                                     alerts received from Prometheus Alertmanager
           nexusmq audit [--max 50] [--actor name] [--result denied]     management actions and denied requests
 
         High availability (give both servers: --url http://a:5680,http://b:5680):

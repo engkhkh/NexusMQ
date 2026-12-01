@@ -173,7 +173,8 @@ await using var session = await client.AcceptNextSessionAsync("shipments");
 - **Monitor**: read-only stats, topology and `/api/metrics`.
 
 `orders` also covers `orders/$deadletter`, `events` covers its subscriptions, and `*` is a wildcard. Leaving out `Entities` means all entities.
-Clients pass the key as `new NexusClient(url, key)`. Prometheus can pass it as `?apiKey=`.
+Clients pass the key as `new NexusClient(url, key)`. Prometheus can pass it as `?apiKey=`; tools such as Alertmanager as
+`Authorization: Bearer <key>`.
 
 Keys can also be managed at runtime, with no restart: `nexusmq keys create|rotate|delete`, the dashboard's **Access keys** panel,
 or `client.Admin.CreateKeyAsync / RotateKeyAsync / DeleteKeyAsync`. Runtime keys are stored as SHA-256 hashes in

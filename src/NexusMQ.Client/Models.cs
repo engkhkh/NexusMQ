@@ -260,6 +260,22 @@ public sealed class NexusKeySecret
 }
 
 /// <summary>One entry of the server's audit log.</summary>
+/// <summary>An alert received from Prometheus Alertmanager (<see cref="NexusAdminClient.GetAlertsAsync"/>).</summary>
+public sealed class NexusAlertInfo
+{
+    public string Fingerprint { get; set; } = "";
+    public string Name { get; set; } = "";
+    /// <summary><c>firing</c> or <c>resolved</c>.</summary>
+    public string Status { get; set; } = "";
+    public string Severity { get; set; } = "";
+    public string Summary { get; set; } = "";
+    public string Description { get; set; } = "";
+    public Dictionary<string, string> Labels { get; set; } = new();
+    public DateTimeOffset StartsAt { get; set; }
+    public DateTimeOffset? EndsAt { get; set; }
+    public DateTimeOffset ReceivedAt { get; set; }
+}
+
 public sealed class NexusAuditEntry
 {
     public DateTimeOffset TimeUtc { get; init; }

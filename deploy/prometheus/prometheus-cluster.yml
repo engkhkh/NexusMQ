@@ -4,6 +4,12 @@ global:
   scrape_interval: 5s
   evaluation_interval: 5s
 
+# Firing alerts go to Alertmanager (deploy/alertmanager/alertmanager.yml), which delivers them to people and dashboards.
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 rule_files:
   - /etc/prometheus/nexusmq-alerts.yml
 
