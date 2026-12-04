@@ -1,4 +1,5 @@
 # Alerts for a NexusMQ cluster. Tested with: promtool test rules deploy/prometheus/nexusmq-alerts.test.yml
+# Every alert links to what to do about it: docs/RUNBOOK.md (runbook_url, shown by Alertmanager, Grafana and the NexusMQ dashboard).
 groups:
   - name: nexusmq-cluster
     rules:
@@ -9,6 +10,7 @@ groups:
         annotations:
           summary: "NexusMQ server {{ $labels.instance }} is not answering"
           description: "Prometheus could not scrape it for 1 minute. The others keep working while a majority is up."
+          runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqserverdown"
 
       - alert: NexusMQNoLeader
         expr: (sum(nexusmq_raft_is_leader) or vector(0)) == 0
@@ -17,6 +19,7 @@ groups:
         annotations:
           summary: "The NexusMQ cluster has no leader"
           description: "No server has led for 30 s, so nothing can be sent or received. Usually too few servers are up for a majority."
+          runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqnoleader"
 
       - alert: NexusMQMoreThanOneLeader
         expr: sum(nexusmq_raft_is_leader) > 1
@@ -25,6 +28,7 @@ groups:
         annotations:
           summary: "More than one NexusMQ server says it leads"
           description: "This can show for a moment around an election; for a minute it is not expected. Check the servers' terms."
+          runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqmorethanoneleader"
 
       - alert: NexusMQQuorumAtRisk
         expr: max(nexusmq_raft_voters_reachable) <= max(nexusmq_raft_majority) and max(nexusmq_raft_voters) > 1
@@ -33,6 +37,7 @@ groups:
         annotations:
           summary: "One more NexusMQ server failure would stop writes"
           description: "The leader reaches {{ $value }} voters, exactly the majority. Bring the missing server back."
+          runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqquorumatrisk"
 
       - alert: NexusMQFollowerLagging
         expr: max by (peer) (nexusmq_raft_peer_entries_behind) > 1000
@@ -41,6 +46,7 @@ groups:
         annotations:
           summary: "NexusMQ server {{ $labels.peer }} is {{ $value }} entries behind the leader"
           description: "It keeps falling behind (slow disk or network?). It will catch up by snapshot if it falls too far."
+          runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqfollowerlagging"
 
       - alert: NexusMQFollowerOutOfContact
         expr: nexusmq_raft_leader_contact_ms > 5000
@@ -49,6 +55,7 @@ groups:
         annotations:
           summary: "NexusMQ server {{ $labels.instance }} has not heard from the leader for over 5 s"
           description: "It is cut off from the leader. Its stale reads are getting old, and it cannot help confirm writes."
+          runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqfolloweroutofcontact"
 
       - alert: NexusMQFrequentElections
         expr: sum(increase(nexusmq_raft_elections_started_total[15m])) > 3
@@ -56,6 +63,7 @@ groups:
         annotations:
           summary: "NexusMQ held more than 3 elections in 15 minutes"
           description: "Leaders keep changing (servers restarting, or an unstable network). Planned hand-overs are not counted."
+          runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqfrequentelections"
 
       - alert: NexusMQDeadLetters
         expr: sum by (entity) (increase(nexusmq_messages_deadlettered_total[10m])) > 0
@@ -63,3 +71,4 @@ groups:
         annotations:
           summary: "Messages were dead-lettered in {{ $labels.entity }}"
           description: "{{ $value | humanize }} in the last 10 minutes. Look at the dead-letter queue in the dashboard."
+          runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqdeadletters"

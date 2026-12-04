@@ -9,7 +9,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Switches =
-        ["json", "session", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "firing", "move", "copy", "none"];
+        ["json", "session", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "firing", "strict", "move", "copy", "none"];
 
     private readonly List<string> _positional = [];
     private readonly List<(string Name, string? Value)> _options = [];
@@ -50,6 +50,40 @@ internal static class Out
         var widths = headers.Select((h, i) => Math.Max(h.Length, all.Count == 0 ? 0 : all.Max(r => r[i].Length))).ToArray();
         Console.WriteLine(string.Join("  ", headers.Select((h, i) => h.PadRight(widths[i]))));
         foreach (var r in all) Console.WriteLine(string.Join("  ", r.Select((c, i) => c.PadRight(widths[i]))));
+    }
+
+    public static void Doctor(DoctorReport r)
+    {
+        Console.WriteLine($"NexusMQ doctor: {r.Servers.Count} server(s), {r.Mode}");
+        Table(["SERVER", "NODE", "ROLE", "VERSION", "CLOCK", "RTT"], r.Servers.Select(s =>
+        {
+            if (s.Status is not { } st) return new[] { s.Url.Authority, "-", "DOWN", "-", "-", "-" };
+            var c = st.TryGetProperty("cluster", out var cl) && cl.ValueKind == JsonValueKind.Object ? cl : (JsonElement?)null;
+            string P(JsonElement e, string n) => e.TryGetProperty(n, out var v) && v.ValueKind is JsonValueKind.String or JsonValueKind.Number ? v.ToString() : "-";
+            return new[] { s.Url.Authority, c is { } x ? P(x, "nodeId") : "-", c is { } y ? P(y, "role") : P(st, "role"), P(st, "version"),
+                s.ClockOffset is { } o ? o.Duration() <= NexusDoctor.ClockTolerance ? "ok" : $"{o.TotalSeconds:+0;-0;0} s" : "-", $"{s.RoundTrip.TotalMilliseconds:0} ms" };
+        }));
+        Console.WriteLine();
+        foreach (var f in r.Findings)
+        {
+            var tag = f.Severity switch { DoctorSeverity.Error => "ERROR", DoctorSeverity.Warning => "WARN ", DoctorSeverity.Info => "info ", _ => "ok   " };
+            var color = f.Severity switch { DoctorSeverity.Error => ConsoleColor.Red, DoctorSeverity.Warning => ConsoleColor.Yellow, DoctorSeverity.Ok => ConsoleColor.Green, _ => Console.ForegroundColor };
+            var old = Console.ForegroundColor;
+            if (!Console.IsOutputRedirected) Console.ForegroundColor = color;
+            Console.Write(tag);
+            if (!Console.IsOutputRedirected) Console.ForegroundColor = old;
+            Console.WriteLine($"  {f.Check,-12} {f.Message}");
+            if (f.Fix is not null) Console.WriteLine($"{"",20}fix: {f.Fix}");
+            if (f.Runbook is not null && f.Severity >= DoctorSeverity.Info) Console.WriteLine($"{"",20}see: {f.Runbook}");
+        }
+        var counts = r.Findings.GroupBy(f => f.Severity).ToDictionary(g => g.Key, g => g.Count());
+        Console.WriteLine();
+        Console.WriteLine(r.Worst switch
+        {
+            DoctorSeverity.Error => $"{counts[DoctorSeverity.Error]} problem(s) need attention now.",
+            DoctorSeverity.Warning => $"No errors; {counts[DoctorSeverity.Warning]} warning(s).",
+            _ => "Everything checked looks healthy."
+        });
     }
 
     public static void Messages(IEnumerable<NexusReceivedMessage> messages, bool json, JsonSerializerOptions options)
@@ -127,6 +161,8 @@ internal static class Help
           nexusmq keys rotate <name> [--grace seconds]
           nexusmq keys delete <name>
           nexusmq alerts [--firing]                                     alerts received from Prometheus Alertmanager
+          nexusmq doctor [--strict]                                     check every --url server and say what to fix
+                       (leader, quorum, lag, clocks, versions, keys, HTTPS, alerts, dead letters; docs/RUNBOOK.md)
           nexusmq audit [--max 50] [--actor name] [--result denied]     management actions and denied requests
 
         High availability (give both servers: --url http://a:5680,http://b:5680):

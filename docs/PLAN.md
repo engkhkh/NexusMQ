@@ -442,6 +442,21 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   is removed); live regression: a Send key gets 403, a Monitor key 200, the CLI lists it. `scripts/check-monitoring.sh` now checks
   the Alertmanager config and that stopping the leader puts NexusMQServerDown in both running servers' inboxes, resolved after.
 
+## Runbooks and `nexusmq doctor` (Phase 25, 1.23)
+- `docs/RUNBOOK.md`: for each alert and each doctor finding, what it means, how to check and how to fix, with the commands.
+  Every alert rule has a `runbook_url` to its section (promtool tests updated); the alert inbox keeps it, and the dashboard
+  (**what to do**), `nexusmq alerts` and the doctor show it. `scripts/check-monitoring.sh` checks that every alert links to an
+  existing section and that the link reaches the inbox.
+- `nexusmq doctor` (`NexusDoctor` in the client library): asks every given server for its status, a keyless read and its
+  firing alerts and stats, then reports reachability, key rights, the leader (and a cut-off old leader), quorum against the
+  majority, even voter counts, lag and leader contact, members not checked, non-members, versions, clocks (HTTP `Date`,
+  corrected for Kestrel's once-a-second header), open brokers, plain HTTP to other machines, firing alerts and dead letters; for a
+  pair, two primaries and a disconnected or lagging standby. Most serious first; exit 1 on errors, `--strict` for warnings, `--json`.
+- `/api/replication/status` now includes the server's `version`, so a half-finished upgrade shows.
+- Tests: 10 diagnosis tests on recorded answers (each check, the order, alerts shown once, dead letters from the leader;
+  sabotage-checked), a test against three real servers (healthy, a wrong key, then a stopped follower reported as quorum at
+  risk), and the `cluster` regression runs the CLI with a server stopped (warning, exit 0, `--strict` exit 1) and after it is back.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -477,6 +492,9 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   cluster dashboard, eight tested alerts, end-to-end check in CI.
 - **Phase 24 (done)**: Alertmanager in the cluster compose file (e-mail and Teams examples), an alert inbox on every server
   shown on the dashboards and in the CLI, keys as Bearer tokens.
-- **Phase 25 (next)**: runbooks: a `runbook_url` on every alert pointing at a "what to do" section in the docs, and a
-  `nexusmq doctor` command that checks a cluster (leader, quorum, lag, clocks, versions, keys) and says what to fix.
+- **Phase 25 (done)**: runbooks for every alert (`runbook_url`, shown on the dashboard, CLI and Alertmanager) and
+  `nexusmq doctor`, which checks a cluster, pair or server and says what to fix.
+- **Phase 26 (next)**: backup and restore: `nexusmq backup` (a consistent snapshot of the messages, topology and keys to a
+  file, from any server) and `nexusmq restore` into a new server or cluster, tested, with a disaster-recovery runbook for a
+  cluster that has lost its majority for good.
 - **Later**: a published benchmark on proper hardware.

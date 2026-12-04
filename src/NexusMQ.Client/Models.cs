@@ -270,6 +270,8 @@ public sealed class NexusAlertInfo
     public string Severity { get; set; } = "";
     public string Summary { get; set; } = "";
     public string Description { get; set; } = "";
+    /// <summary>What to do about it (docs/RUNBOOK.md for NexusMQ's own alerts).</summary>
+    public string? RunbookUrl { get; set; }
     public Dictionary<string, string> Labels { get; set; } = new();
     public DateTimeOffset StartsAt { get; set; }
     public DateTimeOffset? EndsAt { get; set; }

@@ -280,6 +280,11 @@ c=json.load(sys.stdin)['cluster']; ms=c['peerLastContactMs']
 alive=[k for k,v in ms.items() if v is not None and v < 2000]
 assert len(alive) >= 1, ms\""
   check "dashboard has the Servers panel" bash -c "curl -s localhost:$NEWLP/ | grep -q 'id=\"clusterSection\"'"
+  DOC=$(cli --url "$CL" --key master doctor); DRC=$?
+  echo "$DOC" | sed 's/^/    /'
+  check "doctor: a stopped server is a warning, not an error (exit 0)" test "$DRC" = 0
+  check "doctor names the risk to the quorum" bash -c "echo '$DOC' | grep -q 'WARN   quorum .*one more failure stops writes'"
+  check "doctor --strict fails on warnings" bash -c "! dotnet '$CLI_DLL' --url '$CL' --key master doctor --strict >/dev/null"
 
   say "Raft cluster: restarted server catches up"
   # shellcheck disable=SC2046
@@ -288,6 +293,8 @@ assert len(alive) >= 1, ms\""
   STATUS=$(cli --url "$CL" --key master replication status)
   echo "$STATUS" | sed 's/^/    /'
   check "all three servers have the same committed log" bash -c "echo '$STATUS' | grep -o 'applied=[0-9]*' | sort -u | wc -l | grep -qx 1"
+  check "doctor --strict passes once all three are back" cli --url "$CL" --key master doctor --strict
+  check "doctor --json lists every server" bash -c "dotnet '$CLI_DLL' --url '$CL' --key master doctor --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)[\"servers\"]) == 3'"
 
   say "Raft cluster: add a server and remove the leader, under traffic"
   LP=$(wait_leader 5720 5721 5722); LID=$(id_of_port "$LP")

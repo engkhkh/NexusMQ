@@ -38,6 +38,7 @@ public sealed class NexusAlertInbox
                 Severity = labels.GetValueOrDefault("severity") ?? "",
                 Summary = a.Annotations?.GetValueOrDefault("summary") ?? "",
                 Description = a.Annotations?.GetValueOrDefault("description") ?? "",
+                RunbookUrl = a.Annotations?.GetValueOrDefault("runbook_url"),
                 Labels = labels,
                 StartsAt = a.StartsAt,
                 EndsAt = a.Status == "resolved" ? a.EndsAt : null,
@@ -85,6 +86,8 @@ public sealed class NexusAlert
     public string Severity { get; init; } = "";
     public string Summary { get; init; } = "";
     public string Description { get; init; } = "";
+    /// <summary>What to do about it (the alert's <c>runbook_url</c> annotation), if the rule has one.</summary>
+    public string? RunbookUrl { get; init; }
     public Dictionary<string, string> Labels { get; init; } = new();
     public DateTimeOffset StartsAt { get; init; }
     public DateTimeOffset? EndsAt { get; init; }

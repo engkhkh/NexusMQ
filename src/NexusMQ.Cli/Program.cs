@@ -229,6 +229,17 @@ try
             break;
         }
 
+        case "doctor":
+        {
+            // Checks every server given with --url and says what to fix. Exit code 1 on errors (or warnings with --strict).
+            var report = await NexusDoctor.CheckAsync([url], key, a.Has("insecure"), ct: cts.Token);
+            if (json) Out.Json(new { report.Mode, Worst = report.Worst, report.Findings,
+                Servers = report.Servers.Select(s => new { url = s.Url, s.Error, version = s.Status is { } st && st.TryGetProperty("version", out var v) ? v.ToString() : null,
+                    clockOffsetSeconds = s.ClockOffset?.TotalSeconds, roundTripMs = (int)s.RoundTrip.TotalMilliseconds }) }, jsonOut);
+            else Out.Doctor(report);
+            return report.Worst == DoctorSeverity.Error || a.Has("strict") && report.Worst == DoctorSeverity.Warning ? 1 : 0;
+        }
+
         case "alerts":
         {
             var alerts = await admin.GetAlertsAsync(a.Has("firing"), cts.Token);
@@ -236,6 +247,8 @@ try
             Out.Table(["STATUS", "SEVERITY", "ALERT", "SUMMARY", "SINCE"],
                 alerts.Select(x => new[] { x.Status, x.Severity, x.Name, x.Summary,
                     (x.Status == "firing" ? x.StartsAt : x.EndsAt ?? x.ReceivedAt).ToLocalTime().ToString("g") }));
+            foreach (var r in alerts.Where(x => x.Status == "firing" && x.RunbookUrl is not null).DistinctBy(x => x.Name))
+                Console.WriteLine($"what to do about {r.Name}: {r.RunbookUrl}");
             if (alerts.Count == 0) Console.WriteLine("(no alerts received)");
             break;
         }

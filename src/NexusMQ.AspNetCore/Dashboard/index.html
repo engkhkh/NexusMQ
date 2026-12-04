@@ -442,7 +442,8 @@ async function loadAlerts() {
     $('alertsCount').textContent = firing ? `${firing} firing` : 'all resolved';
     $('alerts').innerHTML = list.map(a => `<tr class="${a.status === 'firing' ? '' : 'resolved'}"><td>${esc(a.status)}</td>
       <td class="sev-${esc(a.severity)}">${esc(a.severity || '—')}</td><td title="${esc(Object.entries(a.labels || {}).map(([k, v]) => k + '=' + v).join(', '))}">${esc(a.name)}</td>
-      <td>${esc(a.summary)}${a.description ? `<div class="muted">${esc(a.description)}</div>` : ''}</td>
+      <td>${esc(a.summary)}${a.description ? `<div class="muted">${esc(a.description)}</div>` : ''}${
+        /^https?:\/\//.test(a.runbookUrl || '') ? ` <a href="${esc(a.runbookUrl)}" target="_blank" rel="noopener">what to do</a>` : ''}</td>
       <td>${new Date(a.status === 'firing' ? a.startsAt : (a.endsAt || a.receivedAt)).toLocaleString()}</td></tr>`).join('');
   } catch { $('alertsSection').style.display = 'none'; } // no Monitor right, or an older server
 }

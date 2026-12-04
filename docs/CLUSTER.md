@@ -153,6 +153,30 @@ Open any server's dashboard (`http://<server>:5680/`). The **Servers** panel at 
 
 The panel needs a key with Monitor rights (Manage to add, remove or make leader).
 
+## Checking a cluster (`nexusmq doctor`)
+
+```powershell
+nexusmq --url http://mq-1:5680,http://mq-2:5680,http://mq-3:5680 --key <Monitor key> doctor
+```
+Asks every server and lists what it found, most serious first, each problem with a fix and a link to `docs/RUNBOOK.md`:
+
+| Check | Reported when |
+|---|---|
+| reachable / key | a server does not answer, or refuses the key (401/403) |
+| leader | no leader (error); a cut-off server still claiming to lead in an older term |
+| quorum | the leader reaches only the majority (one more failure stops writes), or less |
+| voters | an even number of voters, or a single one |
+| lag / contact | a server over 1,000 entries behind, out of contact with the leader for over 5 s, or following another server |
+| coverage / membership | members you did not give a URL for; a server that answers but is not a member |
+| version | servers on different versions (fine only during a rolling upgrade) |
+| clock | a server's clock over 3 s away from this computer's (from the HTTP `Date` header) |
+| security / https | a server that answers without a key; a remote server on plain `http://` |
+| alert / dead letters | alerts Alertmanager reports as firing (each with its runbook), dead-letter queues that hold messages |
+
+Exit code 0 when nothing is wrong or only warnings, 1 on errors; `--strict` also fails on warnings (for scripts and CI),
+`--json` for machines. Also works for a primary/standby pair (two primaries, a disconnected or lagging standby) and a single
+server. From code: `await NexusDoctor.CheckAsync(urls, key)`.
+
 ## Clients
 
 Give clients all the URLs:
@@ -200,7 +224,9 @@ home page.
   `_peer_last_contact_ms{peer}`.
 - **The dashboard** shows the leader, servers up, voters reachable against the majority, term, elections and hand-overs, the
   leader over time, replication lag, contact age, log positions, and the messages (in/s, completed/s, waiting, dead letters, backlog).
-- **Alerts** (`deploy/prometheus/nexusmq-alerts.yml`; Prometheus sends them to Alertmanager, see below):
+- **Alerts** (`deploy/prometheus/nexusmq-alerts.yml`; Prometheus sends them to Alertmanager, see below). Each has a `runbook_url`
+  to its section of [`docs/RUNBOOK.md`](RUNBOOK.md) (what it means, how to check, how to fix), shown as **what to do** on the
+  dashboard, by `nexusmq alerts` and in Alertmanager and Grafana:
 
 | Alert | When |
 |---|---|

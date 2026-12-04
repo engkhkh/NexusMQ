@@ -60,6 +60,7 @@ tests:
             exp_annotations:
               summary: "NexusMQ server n3 is not answering"
               description: "Prometheus could not scrape it for 1 minute. The others keep working while a majority is up."
+              runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqserverdown"
       - eval_time: 2m30s
         alertname: NexusMQQuorumAtRisk
         exp_alerts:
@@ -67,6 +68,7 @@ tests:
             exp_annotations:
               summary: "One more NexusMQ server failure would stop writes"
               description: "The leader reaches 2 voters, exactly the majority. Bring the missing server back."
+              runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqquorumatrisk"
 
   # No leader at all (also when no server reports anything), and two leaders for too long.
   - interval: 15s
@@ -83,6 +85,7 @@ tests:
             exp_annotations:
               summary: "The NexusMQ cluster has no leader"
               description: "No server has led for 30 s, so nothing can be sent or received. Usually too few servers are up for a majority."
+              runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqnoleader"
       - eval_time: 4m                     # two leaders from 2m15s, alert after 1 minute
         alertname: NexusMQMoreThanOneLeader
         exp_alerts:
@@ -90,6 +93,7 @@ tests:
             exp_annotations:
               summary: "More than one NexusMQ server says it leads"
               description: "This can show for a moment around an election; for a minute it is not expected. Check the servers' terms."
+              runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqmorethanoneleader"
   - interval: 15s
     input_series: []
     alert_rule_test:
@@ -100,6 +104,7 @@ tests:
             exp_annotations:
               summary: "The NexusMQ cluster has no leader"
               description: "No server has led for 30 s, so nothing can be sent or received. Usually too few servers are up for a majority."
+              runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqnoleader"
 
   # A lagging follower, a cut-off follower, frequent elections, dead letters.
   - interval: 15s
@@ -120,6 +125,7 @@ tests:
             exp_annotations:
               summary: "NexusMQ server n3 is 5000 entries behind the leader"
               description: "It keeps falling behind (slow disk or network?). It will catch up by snapshot if it falls too far."
+              runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqfollowerlagging"
       - eval_time: 3m
         alertname: NexusMQFollowerOutOfContact
         exp_alerts:
@@ -127,6 +133,7 @@ tests:
             exp_annotations:
               summary: "NexusMQ server n3 has not heard from the leader for over 5 s"
               description: "It is cut off from the leader. Its stale reads are getting old, and it cannot help confirm writes."
+              runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqfolloweroutofcontact"
       - eval_time: 2m
         alertname: NexusMQFrequentElections
         exp_alerts:
@@ -134,6 +141,7 @@ tests:
             exp_annotations:
               summary: "NexusMQ held more than 3 elections in 15 minutes"
               description: "Leaders keep changing (servers restarting, or an unstable network). Planned hand-overs are not counted."
+              runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqfrequentelections"
       - eval_time: 2m
         alertname: NexusMQDeadLetters
         exp_alerts:
@@ -141,3 +149,4 @@ tests:
             exp_annotations:
               summary: "Messages were dead-lettered in orders"
               description: "2 in the last 10 minutes. Look at the dead-letter queue in the dashboard."
+              runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqdeadletters"

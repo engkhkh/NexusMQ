@@ -25,6 +25,20 @@ not_firing() { ! firing "$1"; }
 inbox() { curl -fs -m 3 -H "X-Api-Key: $KEY" "localhost:$1/api/alerts" | jq -e --arg a "$2" --arg s "$3" '.[] | select(.name == $a and .status == $s)'; }
 leader_port() { for p in 5680 5681 5682; do curl -fs -m 2 "localhost:$p/api/health" 2>/dev/null | grep -q '"role":"Leader"' && { echo $p; return; }; done; }
 
+echo "== every alert links to a section of docs/RUNBOOK.md"
+python3 - <<'PY'
+import re, sys
+rules = open("deploy/prometheus/nexusmq-alerts.yml").read()
+# GitHub's anchors: lower case, punctuation dropped, spaces to hyphens
+anchors = {re.sub(r"[^a-z0-9 -]", "", h.strip().lower()).replace(" ", "-")
+           for h in re.findall(r"^#+ (.+)$", open("docs/RUNBOOK.md").read(), re.M)}
+names = re.findall(r"- alert: (\S+)", rules)
+urls = re.findall(r'runbook_url: "[^"#]+#([^"]+)"', rules)
+bad = [n for n in names if n.lower() not in urls] + [u for u in urls if u not in anchors]
+if bad or len(urls) != len(names): print("FAIL: alerts without a runbook section:", bad); sys.exit(1)
+print(f"ok:   all {len(names)} alerts link to a runbook section")
+PY
+
 echo "== alert rules: unit tests (promtool)"
 docker run --rm -v "$PWD/deploy/prometheus:/p:ro" --entrypoint promtool "$PROM_IMAGE" test rules /p/nexusmq-alerts.test.yml
 ok "alert rule tests pass"
@@ -89,6 +103,10 @@ wait_for "Alertmanager has the alert" 60 bash -c "curl -fs http://localhost:9093
 for p in 5680 5681 5682; do [ "$p" = "$L" ] && continue
   wait_for "server :$p shows NexusMQServerDown firing in its alert inbox" 60 inbox $p NexusMQServerDown firing
 done
+curl -fs -H "X-Api-Key: $KEY" "localhost:$(for p in 5680 5681 5682; do [ "$p" != "$L" ] && echo $p && break; done)/api/alerts" \
+  | jq -e '.[] | select(.name == "NexusMQServerDown") | .runbookUrl | endswith("RUNBOOK.md#nexusmqserverdown")' >/dev/null \
+  || fail "the alert in the inbox should carry its runbook link"
+ok "the alert in the inbox links to its runbook section"
 
 echo "== start it again"
 docker compose -f "$F" start "$SVC"

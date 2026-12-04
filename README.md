@@ -10,6 +10,9 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the architecture and roadmap, and
 CI/CD: GitHub Actions build and test on Linux and Windows, pack, and smoke-test the Docker image on every push. A version tag publishes
 packages (GitHub Packages and nuget.org), a GitHub Release and a multi-arch image on ghcr.io. See [`docs/RELEASING.md`](docs/RELEASING.md).
 
+**Something wrong?** `nexusmq --url <all servers> --key <key> doctor` checks a cluster (leader, quorum, lag, clocks, versions, keys,
+HTTPS, firing alerts, dead letters) and says what to fix; [`docs/RUNBOOK.md`](docs/RUNBOOK.md) explains every alert and finding.
+
 New in 1.8: **add and remove cluster servers at runtime** (`nexusmq cluster add/remove`, with no restart and no downtime), and **committed-only
 delivery**: in a cluster, consumers only ever receive messages a majority has stored.
 

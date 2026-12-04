@@ -65,6 +65,8 @@ public sealed class RaftAppendsReceived
 
 public sealed class ReplicationStatus
 {
+    /// <summary>This server's NexusMQ version (1.23 and later), so tools can spot a cluster left half-upgraded.</summary>
+    public string? Version { get; init; } = NexusVersion.Current;
     /// <summary>Cluster mode: how this server's AppendEntries arrived (shows when a rolling upgrade has reached the binary format).</summary>
     public RaftAppendsReceived? AppendsReceived { get; init; }
     public NexusRole Role { get; init; }
@@ -82,6 +84,14 @@ public sealed class ReplicationStatus
     // cluster mode
     public RaftStatus? Cluster { get; init; }
     public string? LeaderUrl { get; init; }
+}
+
+internal static class NexusVersion
+{
+    /// <summary>The package version (e.g. 1.23.0), without the source-link commit suffix.</summary>
+    internal static readonly string? Current = (typeof(NexusVersion).Assembly
+        .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+        .FirstOrDefault() as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion.Split('+')[0];
 }
 
 /// <summary>

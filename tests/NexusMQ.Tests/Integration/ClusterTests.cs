@@ -339,6 +339,33 @@ public sealed class ClusterTests : IDisposable
     }
 
     [Fact]
+    public async Task Doctor_checks_real_servers_and_sees_one_stop()
+    {
+        var leader = await LeaderId();
+        var report = await NexusDoctor.CheckAsync([AllUrls], "master");
+        Assert.True(report.Worst == DoctorSeverity.Ok, string.Join("; ", report.Findings.Where(f => f.Severity != DoctorSeverity.Ok).Select(f => f.Message)));
+        Assert.Contains(report.Findings, f => f.Check == "leader" && f.Message.StartsWith(leader + " ("));
+        Assert.Contains(report.Findings, f => f.Check == "security" && f.Severity == DoctorSeverity.Ok); // a key is required
+        Assert.Contains(report.Findings, f => f.Check == "version" && f.Message.StartsWith("all on 1."));
+        Assert.All(report.Servers, s => Assert.True(s.ClockOffset!.Value.Duration() <= NexusDoctor.ClockTolerance)); // same machine
+
+        var wrongKey = await NexusDoctor.CheckAsync([AllUrls], "nope");
+        Assert.Equal(3, wrongKey.Findings.Count(f => f.Check == "key" && f.Severity == DoctorSeverity.Error));
+
+        var follower = _ports.Keys.First(id => id != leader);
+        Kill(follower);
+        var until = DateTime.UtcNow.AddSeconds(15);
+        do
+        {
+            report = await NexusDoctor.CheckAsync([AllUrls], "master");
+            if (report.Findings.Any(f => f.Check == "quorum" && f.Severity == DoctorSeverity.Warning)) break;
+            await Task.Delay(500);
+        } while (DateTime.UtcNow < until);
+        Assert.Contains($"{follower} unreachable", Assert.Single(report.Findings, f => f.Check == "quorum").Message);
+        Assert.Contains(report.Findings, f => f.Check == "reachable" && f.Severity == DoctorSeverity.Warning);
+    }
+
+    [Fact]
     public async Task Restarted_node_catches_up()
     {
         var leader = await LeaderId();

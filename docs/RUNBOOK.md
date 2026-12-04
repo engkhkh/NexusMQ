@@ -1,0 +1,189 @@
+# NexusMQ runbook: what to do when…
+
+Every alert in `deploy/prometheus/nexusmq-alerts.yml` links here (`runbook_url`), and so does every problem `nexusmq doctor` reports.
+Each section says what it means, how to check, and how to fix it.
+
+**Start here:** `nexusmq --url http://mq-1:5680,http://mq-2:5680,http://mq-3:5680 --key <key> doctor` checks the whole cluster
+in a few seconds and lists what is wrong, most serious first. Give it **all** your servers' URLs and a key with the Monitor right.
+
+Commands below use `nexusmq --url <all servers> --key <key>`, shortened to `nexusmq …`.
+
+| Alert / finding | Severity | Section |
+|---|---|---|
+| NexusMQNoLeader | critical | [No leader](#nexusmqnoleader) |
+| NexusMQMoreThanOneLeader | critical | [More than one leader](#nexusmqmorethanoneleader) |
+| NexusMQServerDown | warning | [Server down](#nexusmqserverdown) |
+| NexusMQQuorumAtRisk | warning | [Quorum at risk](#nexusmqquorumatrisk) |
+| NexusMQFollowerLagging | warning | [Follower lagging](#nexusmqfollowerlagging) |
+| NexusMQFollowerOutOfContact | warning | [Follower out of contact](#nexusmqfolloweroutofcontact) |
+| NexusMQFrequentElections | warning | [Frequent elections](#nexusmqfrequentelections) |
+| NexusMQDeadLetters | info | [Dead letters](#nexusmqdeadletters) |
+| doctor only | | [Open broker](#open-broker), [Plain HTTP](#plain-http), [Clocks](#clocks), [Mixed versions](#mixed-versions), [Even number of voters](#even-number-of-voters), [Server not checked](#server-not-checked), [Key rejected](#key-rejected), [Standby](#standby) |
+
+---
+
+## NexusMQNoLeader
+
+**Means:** no server has led for 30 seconds. Nothing can be sent, received or changed. Clients wait and retry
+(`FailoverWaitTime`), then fail. Messages already confirmed are safe on disk.
+
+**Usual cause:** fewer than a majority of voters are running or can reach each other (2 of 3, 3 of 5).
+
+**Check:**
+- `nexusmq … doctor` or `nexusmq … replication status`: which servers answer, and what each thinks (role, term, leader).
+- On each server: is the process or service running (`Get-Service NexusMQ`, `docker compose ps`, `systemctl status`)? Its log
+  says why it stopped.
+- Can the servers reach each other on the URLs in `Cluster:Nodes` (firewall, DNS, a changed IP)? The same cluster `Secret` on all?
+
+**Fix:** start the stopped servers or restore the network between them. As soon as a majority can talk, they elect a leader
+within a few seconds, with no data loss. Do **not** wipe a server's data folder to "fix" it: that throws away its copy of the
+confirmed messages.
+
+If servers are lost for good (disk gone) and only a minority is left, the cluster cannot elect a leader on its own. Contact
+whoever owns the deployment before rebuilding: rebuilding from a minority can lose confirmed messages.
+
+## NexusMQMoreThanOneLeader
+
+**Means:** for over a minute, two servers each report that they lead. Raft allows only one leader per term, so the extra one is
+an old leader that was cut off and has not noticed yet. It cannot confirm writes (it has no majority), so nothing is lost, but
+clients sent to it wait and retry.
+
+**Check:** `nexusmq … replication status`: compare the `term` of the two leaders. The one with the **lower** term is stale.
+
+**Fix:** a stale leader steps down by itself once it fails to reach a majority (check-quorum), so this should clear on its own.
+If it does not, restart the stale server; it rejoins as a follower. A leader that keeps doing this points to a one-way network
+problem (it can send but not receive): check firewalls between the servers.
+
+## NexusMQServerDown
+
+**Means:** Prometheus has not been able to read a server's `/api/metrics` for a minute. In a cluster the others keep working
+while a majority is up.
+
+**Check:**
+- Is it running? `Get-Service NexusMQ` / `docker compose ps` / `systemctl status`, and its log.
+- Does it answer at all? `curl http://<server>:5680/api/health`.
+- If it answers but Prometheus says down: the scrape key (`apiKey`, needs Monitor) was changed or removed, or `stale=true` is
+  missing from the scrape (followers then answer 503).
+
+**Fix:** start it again. It catches up from the leader (from the log, or a snapshot if it was away long), with no manual step.
+If it keeps crashing, its log says why (disk full, a port in use, a damaged file). Keep its data folder.
+
+## NexusMQQuorumAtRisk
+
+**Means:** the leader reaches exactly a majority of voters (2 of 3, 3 of 5). Everything works, but **one more failure stops
+all writes**.
+
+**Check:** `nexusmq … doctor` names the unreachable voters; the dashboard's Servers panel shows each server's health.
+
+**Fix:** bring the missing server back (see [Server down](#nexusmqserverdown)). If it is gone for good, replace it:
+`nexusmq … cluster remove <old id>`, then start a new server in join mode and `nexusmq … cluster add <id> <url>`
+(see `docs/CLUSTER.md`). Do one change at a time.
+
+## NexusMQFollowerLagging
+
+**Means:** a server has been over 1,000 log entries behind the leader for 2 minutes. It still counts towards the majority once it
+catches up, but while behind it cannot help confirm new writes, which brings the cluster closer to [quorum at risk](#nexusmqquorumatrisk).
+
+**Check:** disk and CPU on that server (a slow or full disk is the usual cause), and the network between it and the leader.
+`nexusmq … replication status` shows `log`, `committed` and `applied` per server.
+
+**Fix:** remove the bottleneck. A server that falls too far behind is sent a snapshot automatically. If it never catches up,
+move it to faster storage (`FlushToDisk` makes disk speed matter most).
+
+## NexusMQFollowerOutOfContact
+
+**Means:** a server has not heard from the leader for over 5 seconds, for a minute. It is cut off from the leader (but still
+answers Prometheus), so its stale reads are getting old and it cannot help confirm writes.
+
+**Check:** the network path from the leader to that server (firewall changes, a proxy between servers that does not pass
+WebSocket upgrades, DNS). `nexusmq --url <that server> --key … replication status` shows who it thinks leads.
+
+**Fix:** restore the path. With PreVote (on by default) it rejoins without disturbing the cluster once it can reach the others.
+If a proxy is in the way, set `Cluster:Transport=Http` or allow WebSocket upgrades on `/api/raft/ws`.
+
+## NexusMQFrequentElections
+
+**Means:** more than 3 elections in 15 minutes. Leaders keep changing, and each change pauses writes for 1–3 seconds. Planned
+hand-overs (`cluster transfer`, clean restarts) are not counted.
+
+**Check:** are servers restarting (crash loop, out of memory, an orchestrator killing them)? Is the network between servers
+dropping packets? Is a server's CPU starved so heartbeats arrive late?
+
+**Fix:** fix the restarts or the network. If the servers are far apart (tens of ms), raise `Cluster:ElectionTimeoutMs`
+(default 1500) on all of them, keeping `HeartbeatMs` well below it.
+
+## NexusMQDeadLetters
+
+**Means:** messages were moved to a dead-letter queue in the last 10 minutes: a consumer abandoned them too many times
+(`MaxDeliveryCount`), they expired, or a consumer dead-lettered them on purpose.
+
+**Check:** `nexusmq … peek 'orders/$deadletter'` (or the dashboard's **DLQ** button) shows each message's
+`deadLetterReason` and `deadLetterErrorDescription`.
+
+**Fix:** fix the consumer or the message, then send them back: `nexusmq … resubmit orders` (all) or
+`nexusmq … resend 'orders/$deadletter' <seq>` (one). Remove ones you do not want with `delete-message`.
+
+---
+
+## Open broker
+
+**Means:** the server answered a request without any key: anyone who can reach it can read, send and delete messages and change
+the configuration.
+
+**Fix:** set `NexusMQ:ApiKey` (the master key) or `NexusMQ:AccessKeys` on every server and restart them. Give applications
+their own keys with only the rights they need (`nexusmq keys create …`). See README "Access keys".
+
+## Plain HTTP
+
+**Means:** the doctor reached a server that is not on this computer over `http://`. Keys and message bodies cross the network
+unencrypted.
+
+**Fix:** serve HTTPS from Kestrel or put a TLS reverse proxy in front (`docs/TLS.md`), and use `https://` URLs in clients.
+
+## Clocks
+
+**Means:** a server's clock differs from this computer's by more than 3 seconds (measured from its HTTP `Date` header). Message
+expiry (TTL), scheduled messages, lock expiry and duplicate detection windows use each server's clock, so after a leader change
+they can expire early or late.
+
+**Fix:** turn on time synchronisation on every server (Windows: `w32tm /resync`, the Windows Time service; Linux: chrony or
+systemd-timesyncd). If only this computer is off, fix this computer.
+
+## Mixed versions
+
+**Means:** the servers run different NexusMQ versions. That is normal **during** a rolling upgrade (servers negotiate what they
+support) but should not last.
+
+**Fix:** finish the upgrade, one server at a time: hand over the leader first (`nexusmq … cluster transfer`) or let a clean stop do it.
+
+## Even number of voters
+
+**Means:** 2 or 4 voters. 4 voters need 3 for a majority, so they survive one failure, the same as 3 voters, with one more server
+that can fail. 2 voters survive none.
+
+**Fix:** add or remove one server (`nexusmq … cluster add` / `cluster remove`) to get 3 or 5.
+
+## Server not checked
+
+**Means:** the cluster has a member whose URL you did not give the doctor, so it could only see it from the leader's side.
+Clients and tools only fail over to URLs they know.
+
+**Fix:** add that server's URL to `--url` here, and to your applications' connection string.
+
+## Key rejected
+
+**Means:** the server answered 401 (key unknown) or 403 (the key lacks the Monitor right).
+
+**Fix:** use a key with Monitor rights (`nexusmq keys create monitoring --rights Monitor`), or the master key. Keys must be the
+same on every server of a cluster (`ApiKey` / `AccessKeys` in each server's configuration; runtime keys are replicated).
+
+## Standby
+
+For a primary/standby pair (`docs/HA.md`).
+
+**Means:** the standby is not connected to the primary, has not heard from it recently, or is far behind; or two servers both
+say they are primary (after a failover, the old primary came back as primary).
+
+**Fix:** check the standby's `Replication:PrimaryUrl` and `PrimaryKey` (a broker-wide Manage key on the primary) and the network to the primary. With two
+primaries, stop the one clients should not use, wipe nothing, and restart it as a standby of the other (`docs/HA.md`, Failover,
+"After a failover"). A Raft cluster (`docs/CLUSTER.md`) cannot end up with two working leaders.
