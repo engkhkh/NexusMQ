@@ -50,6 +50,8 @@ public static class NexusBrokerExtensions
         services.AddSingleton(sp => sp.GetRequiredService<NexusNode>().Broker);
         services.AddHostedService<NexusStandbyService>();
         services.AddHostedService<NexusShutdownService>();
+        services.AddSingleton<NexusBackupScheduler>();
+        services.AddHostedService(sp => sp.GetRequiredService<NexusBackupScheduler>());
         services.AddSingleton(sp =>
         {
             var opts = sp.GetRequiredService<IOptions<NexusServerOptions>>().Value;
@@ -83,11 +85,11 @@ public static class NexusBrokerExtensions
             "(WebApplication.CreateBuilder([\"--hostBuilder:reloadConfigOnChange=false\", .. args])).", full, rootFull);
     }
 
-    private static string DataDirectory(IServiceProvider sp, NexusServerOptions opts)
-    {
-        var root = sp.GetService<IHostEnvironment>()?.ContentRootPath ?? AppContext.BaseDirectory;
-        return Path.IsPathRooted(opts.DataDirectory) ? opts.DataDirectory : Path.Combine(root, opts.DataDirectory);
-    }
+    private static string DataDirectory(IServiceProvider sp, NexusServerOptions opts) =>
+        ResolveDataDirectory(sp.GetService<IHostEnvironment>()?.ContentRootPath, opts.DataDirectory);
+
+    internal static string ResolveDataDirectory(string? contentRoot, string dataDirectory) =>
+        Path.IsPathRooted(dataDirectory) ? dataDirectory : Path.Combine(contentRoot ?? AppContext.BaseDirectory, dataDirectory);
 
     /// <summary>Register the broker, binding options from a configuration section (e.g. <c>builder.Configuration.GetSection("NexusMQ")</c>).</summary>
     public static IServiceCollection AddNexusMQBroker(this IServiceCollection services, IConfiguration section)
@@ -120,7 +122,7 @@ public static class NexusBrokerExtensions
                     // Alerts are kept per server, outside the cluster: they must arrive and show even with no leader.
                     && !rest.StartsWithSegments("/alerts")
                     // A backup can be taken from any server: a follower or standby exports its own committed copy.
-                    && !(HttpMethods.IsGet(http.Request.Method) && rest == "/backup")
+                    && !rest.StartsWithSegments("/backup")
                     // Read-only requests that ask for it (?stale) are answered from this server's copy (see NexusNode.Reads).
                     && !(HttpMethods.IsGet(http.Request.Method) && IsStaleCapable(rest) && NexusNode.WantsStale(http)
                          && node.AcceptsStaleRead(http, out staleRefused)))
@@ -239,8 +241,8 @@ public static class NexusBrokerExtensions
             return node.Status();
         });
         // Read-only: on a follower/standby with ?stale these are answered from its own copy (NexusNode.Reads).
-        api.MapGet("/metrics", (NexusNode node, HttpContext http) =>
-            Results.Text(node.Reads(http).RenderMetrics(), "text/plain; version=0.0.4; charset=utf-8"));
+        api.MapGet("/metrics", (NexusNode node, NexusBackupScheduler backups, HttpContext http) =>
+            Results.Text(node.Reads(http).RenderMetrics() + backups.RenderMetrics(), "text/plain; version=0.0.4; charset=utf-8"));
         return api;
     }
 
@@ -438,6 +440,9 @@ public static class NexusBrokerExtensions
         // Backup and restore (broker-wide Manage). A backup comes from any server; a restore goes to the leader or primary,
         // in steps so large backups fit in requests: topology first, then each entity's messages in batches, then keys.
         api.MapGet("/backup", async (NexusNode node, HttpContext http) => Results.Ok(await node.ExportBackupAsync(http.RequestAborted)));
+        // Scheduled backups on this server (answered by every server: each keeps its own files).
+        api.MapGet("/backup/status", (NexusBackupScheduler s) => s.Status());
+        api.MapPost("/backup/now", async (NexusBackupScheduler s, HttpContext http) => Results.Ok(await s.RunNowAsync(http.RequestAborted)));
         api.MapPost("/restore/topology", (NexusNode node, TopologySnapshot topology) =>
         {
             node.Broker.ImportTopology(topology);

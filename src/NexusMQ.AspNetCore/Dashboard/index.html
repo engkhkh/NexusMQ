@@ -44,6 +44,10 @@
       <h2>Alerts <span id="alertsCount" class="tag"></span></h2>
       <table><thead><tr><th>Status</th><th>Severity</th><th>Alert</th><th>Summary</th><th>Since</th></tr></thead><tbody id="alerts"></tbody></table>
     </section>
+    <section id="backupSection" style="display:none">
+      <h2>Backups <span id="backupTag" class="tag"></span></h2>
+      <div id="backupInfo" class="muted"></div>
+    </section>
     <section id="clusterSection" style="display:none">
       <h2>Servers <span id="clusterMode" class="tag"></span></h2>
       <div id="clusterBanner" class="banner" style="display:none"></div>
@@ -449,6 +453,25 @@ async function loadAlerts() {
 }
 loadCluster(); setInterval(loadCluster, 2000);
 loadAlerts(); setInterval(loadAlerts, 10000);
+// This server's scheduled backups (NexusMQ:Backup:Every). Hidden when they are off or the key lacks Monitor.
+function ago(t) { const s = (Date.now() - new Date(t)) / 1000; return s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${(s / 3600).toFixed(1)} h` : `${(s / 86400).toFixed(1)} days`; }
+async function loadBackups() {
+  try {
+    const b = await call('GET', '/api/backup/status');
+    $('backupSection').style.display = b.enabled ? '' : 'none';
+    if (!b.enabled) return;
+    const failing = b.lastError && (!b.lastSuccessUtc || new Date(b.lastFailureUtc) > new Date(b.lastSuccessUtc));
+    const old = b.lastSuccessUtc && (Date.now() - new Date(b.lastSuccessUtc)) / 1000 > 2 * b.everySeconds + 60;
+    $('backupTag').textContent = failing ? 'failing' : b.skipped ? 'left to another server' : old ? 'overdue' : 'ok';
+    $('backupInfo').innerHTML = [
+      `Every ${esc(ago(Date.now() - b.everySeconds * 1000))}, keeping ${b.keep}, in <code>${esc(b.folder)}</code>.`,
+      b.lastSuccessUtc ? `Last: ${esc(ago(b.lastSuccessUtc))} ago (<code>${esc(b.lastFile || '')}</code>).` : 'None written yet.',
+      b.skipped ? `Skipping: ${esc(b.skipped)}.` : '',
+      failing ? `<b>Last attempt failed:</b> ${esc(b.lastError)}` : '',
+      b.nextDueUtc ? `Next: ${esc(new Date(b.nextDueUtc).toLocaleString())}.` : ''].filter(x => x).join(' ');
+  } catch { $('backupSection').style.display = 'none'; }
+}
+loadBackups(); setInterval(loadBackups, 30000);
 loadRole(); setInterval(loadRole, 5000);
 refresh(); setInterval(refresh, 2000);
 loadKeys(); setInterval(loadKeys, 10000);

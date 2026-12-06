@@ -18,6 +18,7 @@ Commands below use `nexusmq --url <all servers> --key <key>`, shortened to `nexu
 | NexusMQFollowerOutOfContact | warning | [Follower out of contact](#nexusmqfolloweroutofcontact) |
 | NexusMQFrequentElections | warning | [Frequent elections](#nexusmqfrequentelections) |
 | NexusMQDeadLetters | info | [Dead letters](#nexusmqdeadletters) |
+| NexusMQBackupTooOld | warning | [Backups too old](#nexusmqbackuptooold) |
 | doctor only | | [Open broker](#open-broker), [Plain HTTP](#plain-http), [Clocks](#clocks), [Mixed versions](#mixed-versions), [Even number of voters](#even-number-of-voters), [Server not checked](#server-not-checked), [Key rejected](#key-rejected), [Standby](#standby) |
 
 ---
@@ -122,6 +123,21 @@ dropping packets? Is a server's CPU starved so heartbeats arrive late?
 
 **Fix:** fix the consumer or the message, then send them back: `nexusmq … resubmit orders` (all) or
 `nexusmq … resend 'orders/$deadletter' <seq>` (one). Remove ones you do not want with `delete-message`.
+
+## NexusMQBackupTooOld
+
+**Means:** scheduled backups are on (`NexusMQ:Backup:Every`), but the newest backup on any server is more than two intervals
+old. The doctor reports the same, and also a server whose last backup failed, or servers with no schedule at all.
+
+**Check:** `nexusmq --url <server> --key … backup status` on each server: `last`, `skipping` and `last failure`.
+- A **failure** is usually the backup folder: disk full, no write permission (a Windows service runs as its own account), or
+  a network share that went away.
+- **Every server skipping:** the leader (or primary) leaves backups to followers (standby) it can reach; if those have the
+  schedule off, nobody takes them. Turn the schedule on for every server, or set `Backup:SkipWhereClientsAre=false`.
+- No server answers `backup status`: older than 1.25.
+
+**Fix:** fix the folder, then `nexusmq … backup now` on a follower to check it works at once. Copy backups off the
+machine too (a backup on the same disk as the data does not survive that disk).
 
 ---
 

@@ -34,7 +34,9 @@ public sealed class ClusterTests : IDisposable
         o.Cluster.Transport = _transport;
         // Kill() stands for a crash in these tests, so no hand-over on the way down unless a test asks for it.
         o.Cluster.TransferLeadershipOnShutdown = _handOverOnShutdown;
+        o.Backup.Every = _backupEvery;
     }, port: _ports[id]);
+    private TimeSpan? _backupEvery;
     private string _transport = "WebSocket";
     private bool _handOverOnShutdown;
 
@@ -342,8 +344,12 @@ public sealed class ClusterTests : IDisposable
     public async Task Doctor_checks_real_servers_and_sees_one_stop()
     {
         var leader = await LeaderId();
-        var report = await NexusDoctor.CheckAsync([AllUrls], "master");
-        Assert.True(report.Worst == DoctorSeverity.Ok, string.Join("; ", report.Findings.Where(f => f.Severity != DoctorSeverity.Ok).Select(f => f.Message)));
+        // Healthy (info only, e.g. "no scheduled backups"); give a just-elected leader a moment to hear from every follower.
+        DoctorReport report;
+        var settle = DateTime.UtcNow.AddSeconds(10);
+        do report = await NexusDoctor.CheckAsync([AllUrls], "master");
+        while (report.Worst > DoctorSeverity.Info && DateTime.UtcNow < settle && await Task.Delay(200).ContinueWith(_ => true));
+        Assert.True(report.Worst <= DoctorSeverity.Info, string.Join("; ", report.Findings.Where(f => f.Severity > DoctorSeverity.Info).Select(f => f.Message)));
         Assert.Contains(report.Findings, f => f.Check == "leader" && f.Message.StartsWith(leader + " ("));
         Assert.Contains(report.Findings, f => f.Check == "security" && f.Severity == DoctorSeverity.Ok); // a key is required
         Assert.Contains(report.Findings, f => f.Check == "version" && f.Message.StartsWith("all on 1."));
@@ -407,6 +413,56 @@ public sealed class ClusterTests : IDisposable
             Assert.Equal(30, active);
         }
         Assert.Equal(["m0", "m1", "m2"], (await client.CreateReceiver("bk").PeekMessagesAsync(3)).Select(m => m.BodyAsString));
+    }
+
+    [Fact]
+    public async Task Scheduled_backups_are_taken_by_followers_not_the_leader()
+    {
+        _backupEvery = TimeSpan.FromSeconds(1);
+        await RestartAll("WebSocket", handOver: false);
+        using var client = new NexusClient(AllUrls, "master");
+        await client.Admin.CreateQueueAsync("sched");
+        await client.CreateSender("sched").SendMessageAsync(new NexusMessage("kept"));
+        var leader = await LeaderId();
+
+        async Task<NexusBackupStatus> StatusOf(string id)
+        {
+            await using var c = new NexusClient(Url(id), "master", new NexusClientOptions { FailoverWaitTime = TimeSpan.Zero });
+            return await c.Admin.GetBackupStatusAsync();
+        }
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < until)
+        {
+            var followers = await Task.WhenAll(_ports.Keys.Where(id => id != leader).Select(StatusOf));
+            if (followers.All(s => s.Files.Count >= 2)) break;
+            await Task.Delay(250);
+        }
+        foreach (var id in _ports.Keys.Where(id => id != leader))
+        {
+            var s = await StatusOf(id);
+            Assert.True(s.Files.Count >= 2, $"{id} wrote {s.Files.Count} backup(s)");
+            Assert.All(s.Files, f => Assert.StartsWith($"nexusmq-backup-{id}-", f.Name));
+            Assert.Null(s.LastError);
+            // A follower's scheduled backup holds the committed messages, and restores like any backup.
+            using var file = File.OpenRead(Path.Combine(s.Folder!, s.Files[0].Name));
+            Assert.Equal(1, NexusBackups.Inspect(file).Messages);
+        }
+        // The leader writes none while it reaches its followers (one from the first seconds, before it heard from them, is fine).
+        var before = (await StatusOf(leader)).Files.Count;
+        var followersBefore = (await StatusOf(_ports.Keys.First(id => id != leader))).Files.Max(f => f.CreatedUtc);
+        await Task.Delay(3000);
+        var l = await StatusOf(leader);
+        Assert.Equal(before, l.Files.Count);
+        Assert.Contains("leader", l.Skipped);
+        Assert.True((await StatusOf(_ports.Keys.First(id => id != leader))).Files.Max(f => f.CreatedUtc) > followersBefore);
+
+        // The doctor sees them; metrics carry them for the alert.
+        var report = await NexusDoctor.CheckAsync([AllUrls], "master");
+        Assert.Contains(report.Findings, f => f.Check == "backups" && f.Severity == DoctorSeverity.Ok);
+        using var http = new HttpClient();
+        var metrics = await http.GetStringAsync(Url(leader) + "/api/metrics?apiKey=master");
+        Assert.Contains("nexusmq_backup_skipping 1", metrics);
+        Assert.Contains("nexusmq_backup_interval_seconds 1", metrics);
     }
 
     [Fact]

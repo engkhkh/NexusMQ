@@ -481,6 +481,24 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   cluster and visible on every server; regression scenario `backup` with the CLI (gzip, inspect, dry run, restore, refusal,
   data surviving a restart of the restored server, a non-backup file refused).
 
+## Scheduled backups (Phase 27, 1.25)
+- `NexusMQ:Backup` (`Every`, `Folder`, `Keep`, `SkipWhereClientsAre`): `NexusBackupScheduler`, a hosted service on every server,
+  writes the same export as `GET /api/backup` to `nexusmq-backup-<server>-<UTC>.json.gz` (temporary name, renamed when complete;
+  partial files removed after a failure) and keeps the newest `Keep`. The schedule follows the newest existing file, so a restart
+  adds no backup; failures retry within 5 minutes.
+- Where: a cluster leader skips while it reaches another voter (rechecked every minute, so after a leader change the roles swap);
+  a primary skips while a standby is connected. Each follower keeps copies on its own disk; with every follower down the leader
+  takes them itself.
+- `GET /api/backup/status` (Monitor; every server answers for itself, also with no leader), `POST /api/backup/now` (Manage);
+  client `GetBackupStatusAsync` / `BackupNowAsync`; CLI `backup status`, `backup now`; dashboard **Backups** panel; doctor
+  check (off, overdue, failing, fine); metrics `nexusmq_backup_interval_seconds`, `_last_success_timestamp_seconds`,
+  `_last_size_bytes`, `_failures_total`, `_skipping`; alert `NexusMQBackupTooOld` (promtool tests) with a runbook section.
+- Tests: a real server writing on schedule, pruning to `Keep` and restoring the newest file elsewhere; off by default,
+  `backup now` needing Manage while Monitor may read the status; a restart keeping the schedule; a cluster where followers write
+  and the leader does not (fails when the skip rule is removed); doctor cases. CI on Windows runs a restore drill with the
+  self-contained setup: scheduled backup on one server, restored into a new one, all 25 messages back.
+- Docs paths now point to `E:\projects-claude` (the folder moved).
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -520,6 +538,8 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   `nexusmq doctor`, which checks a cluster, pair or server and says what to fix.
 - **Phase 26 (done)**: backup and restore (`nexusmq backup` from any server, `nexusmq restore` into a server or cluster),
   disaster-recovery runbook, and a getting-started guide for new .NET projects.
-- **Phase 27 (next)**: scheduled backups inside the server (`Backup:Every`, folder, how many to keep, taken from a follower
-  when there is one), reported by the doctor and the dashboard, and a restore drill in CI on Windows.
+- **Phase 27 (done)**: scheduled backups inside the server (followers take them, leader skips), status in the CLI,
+  dashboard, doctor, metrics and an alert; restore drill on Windows in CI.
+- **Phase 28 (next)**: distributed tracing with OpenTelemetry: the sender's trace context travels on each message
+  (`traceparent`), so one trace shows the HTTP request, the send, the server and the handler; Jaeger in the compose file.
 - **Later**: a published benchmark on proper hardware.

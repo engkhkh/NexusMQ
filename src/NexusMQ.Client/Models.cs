@@ -260,6 +260,33 @@ public sealed class NexusKeySecret
 }
 
 /// <summary>One entry of the server's audit log.</summary>
+/// <summary>A server's scheduled backups (<see cref="NexusAdminClient.GetBackupStatusAsync"/>).</summary>
+public sealed class NexusBackupStatus
+{
+    public bool Enabled { get; set; }
+    public double? EverySeconds { get; set; }
+    public string? Folder { get; set; }
+    public int Keep { get; set; }
+    public DateTimeOffset? LastSuccessUtc { get; set; }
+    public string? LastFile { get; set; }
+    public long? LastBytes { get; set; }
+    public long? LastDurationMs { get; set; }
+    public DateTimeOffset? LastFailureUtc { get; set; }
+    public string? LastError { get; set; }
+    /// <summary>Why this server leaves the backups to another (it is the leader or primary).</summary>
+    public string? Skipped { get; set; }
+    public DateTimeOffset? NextDueUtc { get; set; }
+    public long Failures { get; set; }
+    public List<NexusBackupFileInfo> Files { get; set; } = [];
+}
+
+public sealed class NexusBackupFileInfo
+{
+    public string Name { get; set; } = "";
+    public long Bytes { get; set; }
+    public DateTimeOffset CreatedUtc { get; set; }
+}
+
 /// <summary>An alert received from Prometheus Alertmanager (<see cref="NexusAdminClient.GetAlertsAsync"/>).</summary>
 public sealed class NexusAlertInfo
 {

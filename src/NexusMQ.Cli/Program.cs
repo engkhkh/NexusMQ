@@ -231,7 +231,22 @@ try
 
         case "backup":
         {
-            if (a.Next() is "inspect")
+            var sub = a.Next();
+            if (sub is "status")
+            {
+                var st = await admin.GetBackupStatusAsync(cts.Token);
+                if (json) { Out.Json(st, jsonOut); break; }
+                Out.BackupStatus(client.CurrentEndpoint.ToString(), st);
+                break;
+            }
+            if (sub is "now")
+            {
+                var f = await admin.BackupNowAsync(cts.Token);
+                if (json) { Out.Json(f, jsonOut); break; }
+                Console.WriteLine($"Written on the server: {f.Name} ({f.Bytes / 1024.0:N0} KB)");
+                break;
+            }
+            if (sub is "inspect")
             {
                 var file = a.Required("backup file");
                 await using var input = File.OpenRead(file);

@@ -60,6 +60,24 @@ internal static class Out
         Console.WriteLine($"  {s}");
     }
 
+    public static void BackupStatus(string server, NexusBackupStatus s)
+    {
+        if (!s.Enabled) Console.WriteLine($"{server}: scheduled backups are off (set NexusMQ:Backup:Every, e.g. 06:00:00).");
+        else Console.WriteLine($"{server}: a backup every {TimeSpan.FromSeconds(s.EverySeconds ?? 0)}, keeping {s.Keep}, in {s.Folder}");
+        if (s.LastSuccessUtc is { } t) Console.WriteLine($"  last: {t.ToLocalTime():g} ({Ago(t)} ago) {s.LastFile}");
+        if (s.Skipped is not null) Console.WriteLine($"  skipping: {s.Skipped}");
+        if (s.LastError is not null) Console.WriteLine($"  last failure {s.LastFailureUtc?.ToLocalTime():g}: {s.LastError}");
+        if (s.Enabled && s.NextDueUtc is { } n) Console.WriteLine($"  next: {n.ToLocalTime():g}");
+        if (s.Files.Count > 0)
+            Table(["FILE", "SIZE", "TAKEN"], s.Files.Select(f => new[] { f.Name, $"{f.Bytes / 1024.0:N0} KB", f.CreatedUtc.ToLocalTime().ToString("g") }));
+    }
+
+    private static string Ago(DateTimeOffset t)
+    {
+        var d = DateTimeOffset.UtcNow - t;
+        return d.TotalMinutes < 1 ? $"{d.TotalSeconds:0} s" : d.TotalHours < 1 ? $"{d.TotalMinutes:0} min" : d.TotalDays < 2 ? $"{d.TotalHours:0.#} h" : $"{d.TotalDays:0.#} days";
+    }
+
     public static void Doctor(DoctorReport r)
     {
         Console.WriteLine($"NexusMQ doctor: {r.Servers.Count} server(s), {r.Mode}");
@@ -171,6 +189,7 @@ internal static class Help
           nexusmq alerts [--firing]                                     alerts received from Prometheus Alertmanager
           nexusmq backup [--out file-or-folder]                         save everything (messages, topology, keys) to a .json.gz
           nexusmq backup inspect <file>                                 what a backup holds
+          nexusmq backup status | now                                   the server's scheduled backups / take one there now
           nexusmq restore <file> [--merge] [--no-keys] [--dry-run]      load a backup into this server or cluster
           nexusmq doctor [--strict]                                     check every --url server and say what to fix
                        (leader, quorum, lag, clocks, versions, keys, HTTPS, alerts, dead letters; docs/RUNBOOK.md)

@@ -155,6 +155,8 @@ public sealed class NexusServerOptions
     public NexusReplicationOptions Replication { get; set; } = new();
     /// <summary>Raft cluster (3 or 5 servers). When configured, <see cref="Replication"/> is not used.</summary>
     public NexusClusterOptions Cluster { get; set; } = new();
+    /// <summary>Scheduled backups to a folder on this server (<c>NexusMQ:Backup:Every</c>, <c>Folder</c>, <c>Keep</c>). Off by default.</summary>
+    public NexusBackupOptions Backup { get; set; } = new();
 }
 
 public sealed class SessionRequest

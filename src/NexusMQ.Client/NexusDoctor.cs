@@ -34,6 +34,8 @@ public sealed class DoctorServer
     /// <summary>Firing alerts it received from Alertmanager (null: none configured, or a server before 1.22).</summary>
     public List<NexusAlertInfo>? Alerts { get; set; }
     public List<NexusEntityStats>? Stats { get; set; }
+    /// <summary>Its scheduled backups (null: a server before 1.25).</summary>
+    public NexusBackupStatus? Backup { get; set; }
 
     internal JsonElement? Cluster => Status is { } s && s.TryGetProperty("cluster", out var c) && c.ValueKind == JsonValueKind.Object ? c : null;
     internal string? NodeId => Cluster is { } c ? Str(c, "nodeId") : null;
@@ -142,6 +144,9 @@ public static class NexusDoctor
             using var alerts = await http.SendAsync(Get("api/alerts?firing=true"), ct).ConfigureAwait(false);
             if (alerts.IsSuccessStatusCode)
                 s.Alerts = await alerts.Content.ReadFromJsonAsync<List<NexusAlertInfo>>(NexusJson.Options, ct).ConfigureAwait(false);
+            using var backup = await http.SendAsync(Get("api/backup/status"), ct).ConfigureAwait(false);
+            if (backup.IsSuccessStatusCode)
+                s.Backup = await backup.Content.ReadFromJsonAsync<NexusBackupStatus>(NexusJson.Options, ct).ConfigureAwait(false);
             using var stats = await http.SendAsync(Get("api/stats?stale=true"), ct).ConfigureAwait(false);
             if (stats.IsSuccessStatusCode)
                 s.Stats = await stats.Content.ReadFromJsonAsync<List<NexusEntityStats>>(NexusJson.Options, ct).ConfigureAwait(false);
@@ -218,6 +223,8 @@ public static class NexusDoctor
             f.Add(new(a.Severity == "critical" ? DoctorSeverity.Error : a.Severity == "warning" ? DoctorSeverity.Warning : DoctorSeverity.Info,
                 "alert", $"{a.Name} is firing: {a.Summary}", string.IsNullOrEmpty(a.Description) ? null : a.Description,
                 a.RunbookUrl ?? Rb(a.Name.ToLowerInvariant())));
+
+        Backups(f, up, DateTimeOffset.UtcNow);
 
         // Dead letters (the leader's or primary's numbers; a follower's copy otherwise)
         var stats = up.OrderBy(s => s.RaftRole == "Leader" || s.Role == "Primary" && s.Cluster is null ? 0 : 1).Select(s => s.Stats).FirstOrDefault(x => x is not null);
@@ -324,6 +331,35 @@ public static class NexusDoctor
             f.Add(new(DoctorSeverity.Info, "coverage", $"not checked directly: {string.Join(", ", notGiven.Select(m => $"{m.Id} ({m.Url})"))}",
                 "Give every server's URL (--url a,b,c) so each is checked, and put them all in your apps' connection strings.", Rb("server-not-checked")));
     }
+
+    private static void Backups(List<DoctorFinding> f, List<DoctorServer> up, DateTimeOffset now)
+    {
+        var known = up.Where(s => s.Backup is not null).ToList();
+        if (known.Count == 0) return; // servers before 1.25 cannot tell
+        var on = known.Where(s => s.Backup!.Enabled).ToList();
+        if (on.Count == 0)
+        {
+            f.Add(new(DoctorSeverity.Info, "backups", "no scheduled backups",
+                "Set NexusMQ:Backup:Every (e.g. 06:00:00) on the servers, or schedule nexusmq backup.", Rb("nexusmqbackuptooold")));
+            return;
+        }
+        foreach (var s in on.Where(s => s.Backup!.LastError is not null && s.Backup.LastFailureUtc > (s.Backup.LastSuccessUtc ?? DateTimeOffset.MinValue)))
+            f.Add(new(DoctorSeverity.Warning, "backups", $"{s.Name}: the last backup failed: {s.Backup!.LastError}",
+                $"Check the backup folder ({s.Backup.Folder}): disk space and write permission.", Rb("nexusmqbackuptooold")));
+        var every = TimeSpan.FromSeconds(on.Min(s => s.Backup!.EverySeconds ?? 0));
+        var newest = on.Where(s => s.Backup!.LastSuccessUtc is not null).OrderByDescending(s => s.Backup!.LastSuccessUtc).FirstOrDefault();
+        if (newest is null)
+            f.Add(new(DoctorSeverity.Warning, "backups", $"scheduled every {every}, but no backup has been written yet",
+                "Wait for the first one (shortly after start), or run nexusmq backup now.", Rb("nexusmqbackuptooold")));
+        else if (now - newest.Backup!.LastSuccessUtc!.Value > every * 2 + TimeSpan.FromMinutes(1))
+            f.Add(new(DoctorSeverity.Warning, "backups", $"the newest backup is {Age(now - newest.Backup.LastSuccessUtc.Value)} old, but they should come every {every}",
+                "See why the servers that should take them do not (nexusmq backup status on each).", Rb("nexusmqbackuptooold")));
+        else
+            f.Add(new(DoctorSeverity.Ok, "backups", $"newest backup {Age(now - newest.Backup.LastSuccessUtc.Value)} ago on {newest.NodeId ?? newest.Url.Authority} ({newest.Backup.LastFile})"));
+    }
+
+    private static string Age(TimeSpan d) =>
+        d.TotalMinutes < 1 ? $"{d.TotalSeconds:0} s" : d.TotalHours < 1 ? $"{d.TotalMinutes:0} min" : d.TotalDays < 2 ? $"{d.TotalHours:0.#} h" : $"{d.TotalDays:0.#} days";
 
     private static void Pair(List<DoctorFinding> f, List<DoctorServer> up)
     {

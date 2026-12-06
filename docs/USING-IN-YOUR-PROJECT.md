@@ -10,7 +10,7 @@ NexusMQ ships as **3 NuGet packages** (already built in the `nupkg` folder):
 | `NexusMQ.Client` | Any .NET 10 app that **sends or receives** messages (console, WPF, WinForms, MAUI, API, worker) | `NexusClient`, senders, receivers, processors, sessions, admin. No other dependencies. |
 | `NexusMQ.AspNetCore` | ASP.NET Core / Worker Service apps | `AddNexusMQClient`, `AddNexusMQHandler<T>` (background consumers with DI), and optionally `AddNexusMQBroker` + `MapNexusMQ` to **host the broker inside your app**. Pulls in Client and Core. |
 | `NexusMQ.Core` | Only if you want the raw engine in-process with no HTTP | `Broker` class. |
-| `NexusMQ.Cli` | Your machine (a .NET tool, not a library) | The `nexusmq` command: `dotnet tool install -g NexusMQ.Cli --add-source C:\projects-claude\NexusMQ\nupkg` |
+| `NexusMQ.Cli` | Your machine (a .NET tool, not a library) | The `nexusmq` command: `dotnet tool install -g NexusMQ.Cli --add-source E:\projects-claude\NexusMQ\nupkg` |
 
 You do **not** copy DLLs by hand. Packages are the clean way: Visual Studio restores them, and an updated version is a single version bump.
 
@@ -20,7 +20,7 @@ You do **not** copy DLLs by hand. Packages are the clean way: Visual Studio rest
 
 **In Visual Studio:**
 1. **Tools → Options → NuGet Package Manager → Package Sources**.
-2. Click **+**. Set the Name to `NexusMQ` and the Source to `C:\projects-claude\NexusMQ\nupkg`, then click **Update** and **OK**.
+2. Click **+**. Set the Name to `NexusMQ` and the Source to `E:\projects-claude\NexusMQ\nupkg`, then click **Update** and **OK**.
 
 **Or** put a `nuget.config` next to your own solution's `.sln` file:
 ```xml
@@ -28,7 +28,7 @@ You do **not** copy DLLs by hand. Packages are the clean way: Visual Studio rest
 <configuration>
   <packageSources>
     <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
-    <add key="NexusMQ" value="C:\projects-claude\NexusMQ\nupkg" />
+    <add key="NexusMQ" value="E:\projects-claude\NexusMQ\nupkg" />
   </packageSources>
 </configuration>
 ```
@@ -39,7 +39,7 @@ In Visual Studio, right-click your project → **Manage NuGet Packages** → cho
 
 Or from the command line:
 ```powershell
-dotnet add package NexusMQ.AspNetCore --source C:\projects-claude\NexusMQ\nupkg
+dotnet add package NexusMQ.AspNetCore --source E:\projects-claude\NexusMQ\nupkg
 ```
 
 ---
@@ -111,7 +111,7 @@ app.MapNexusMQDashboard("/nexusmq", "/api");   // dashboard
 
 ## Option C: project reference (while you're still developing NexusMQ itself)
 
-If your app's solution and NexusMQ are both on your machine: right-click your solution → **Add → Existing Project** → `C:\projects-claude\NexusMQ\src\NexusMQ.Client\NexusMQ.Client.csproj` (and/or `NexusMQ.AspNetCore`). Then right-click your project → **Add → Project Reference**. Changes to NexusMQ show up immediately, with no repacking.
+If your app's solution and NexusMQ are both on your machine: right-click your solution → **Add → Existing Project** → `E:\projects-claude\NexusMQ\src\NexusMQ.Client\NexusMQ.Client.csproj` (and/or `NexusMQ.AspNetCore`). Then right-click your project → **Add → Project Reference**. Changes to NexusMQ show up immediately, with no repacking.
 
 ## Option D: plain DLL reference (not recommended)
 
@@ -242,6 +242,26 @@ nexusmq --url http://new-server:5680 --key <master> restore D:\backups\nexusmq-b
 - From code: `await admin.BackupAsync(stream)` / `await admin.RestoreAsync(stream)`. To back up every night, schedule
   `nexusmq backup --out <folder>` (Windows Task Scheduler, cron) and delete old files after a while.
 - Lost a cluster's majority for good? See `docs/RUNBOOK.md`, "Rebuilding from a backup".
+
+### Scheduled backups (in the server)
+
+Let each server back itself up, with nothing to schedule outside it (server `appsettings.json` or environment variables):
+```json
+"NexusMQ": {
+  "Backup": { "Every": "06:00:00", "Folder": "D:\\NexusMQ-backups", "Keep": 14 }
+}
+```
+- `Every` (off when not set), `Folder` (relative paths are inside the data folder; default `backups`), `Keep` (default 7: older
+  files of this server are deleted). Files are named `nexusmq-backup-<server>-<UTC time>.json.gz` and restore with
+  `nexusmq restore`, like any backup.
+- **In a cluster** the leader leaves backups to its followers while it can reach one, so backups never load the server clients
+  use, and each follower keeps its own copies on its own disk. Likewise a primary while a standby is connected.
+  `SkipWhereClientsAre: false` makes every server take them.
+- The schedule follows the newest file in the folder, so restarting a server does not take an extra backup.
+- `nexusmq backup status` (each server: last, next, files, failures, why it skips), `nexusmq backup now` (take one there now),
+  the dashboard's **Backups** panel, the doctor ("newest backup … ago", or overdue / failing), metrics
+  `nexusmq_backup_last_success_timestamp_seconds` and friends, and the `NexusMQBackupTooOld` alert.
+- Copy the folder somewhere else as well (another machine, cloud storage): a backup on the data's own disk does not survive that disk.
 
 ## Running it in Docker
 From the NexusMQ folder: `docker compose up -d --build`. Your apps then use `http://localhost:5680` (or `http://nexusmq:5680` from other

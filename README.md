@@ -74,7 +74,7 @@ Every GitHub release also has these setups as downloads (`NexusMQ-<version>-setu
 
 ## Command-line tool
 ```powershell
-dotnet tool install -g NexusMQ.Cli --add-source C:\projects-claude\NexusMQ\nupkg
+dotnet tool install -g NexusMQ.Cli --add-source E:\projects-claude\NexusMQ\nupkg
 nexusmq create queue orders --max-delivery 5
 echo '{"id":42}' | nexusmq send orders --subject order.created --prop region=eu
 nexusmq listen orders

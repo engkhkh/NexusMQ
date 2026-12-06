@@ -8,7 +8,7 @@ In about 15 minutes you build two small apps that talk through NexusMQ:
 Every command and every line of code below was run as written against NexusMQ 1.23 (new projects made with `dotnet new`,
 packages from the local `nupkg` folder).
 
-You need the .NET 10 SDK and the NexusMQ folder (`C:\projects-claude\NexusMQ`). Paths below assume that folder; change them if yours is elsewhere.
+You need the .NET 10 SDK and the NexusMQ folder (`E:\projects-claude\NexusMQ`). Paths below assume that folder; change them if yours is elsewhere.
 
 ---
 
@@ -18,7 +18,7 @@ Open a terminal and run:
 
 ```powershell
 set NexusMQ__ApiKey=change-me
-C:\projects-claude\NexusMQ\setup\start-server.cmd
+E:\projects-claude\NexusMQ\setup\start-server.cmd
 ```
 
 `NexusMQ__ApiKey` is the master key: every app needs it (or a key you create later). Leave this window open.
@@ -42,7 +42,7 @@ cd C:\projects\Orders
 <configuration>
   <packageSources>
     <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
-    <add key="NexusMQ" value="C:\projects-claude\NexusMQ\nupkg" />
+    <add key="NexusMQ" value="E:\projects-claude\NexusMQ\nupkg" />
   </packageSources>
 </configuration>
 ```
@@ -188,7 +188,7 @@ library, or let each side have its own copy (JSON is matched by property names).
 ## 5. The command line tool (optional, handy)
 
 ```powershell
-dotnet tool install -g NexusMQ.Cli --add-source C:\projects-claude\NexusMQ\nupkg
+dotnet tool install -g NexusMQ.Cli --add-source E:\projects-claude\NexusMQ\nupkg
 nexusmq --key change-me stats
 nexusmq --key change-me peek "orders/$deadletter"
 nexusmq --key change-me doctor
@@ -218,7 +218,8 @@ More examples (sessions, filters, exchanges, an embedded broker inside your own 
   `"Url": "http://mq-1:5680,http://mq-2:5680,http://mq-3:5680"`. The client finds the leader and fails over by itself.
 - **HTTPS** between apps and servers on different machines: `docs/TLS.md`.
 - **Check health:** `nexusmq --url <all servers> --key <key> doctor` (what to fix, with links to `docs/RUNBOOK.md`).
-- **Back up** regularly: `nexusmq --key <master> backup --out D:\backups\` (one `.json.gz` file), restore with `nexusmq restore <file>`.
-  See "Backup and restore" in `docs/USING-IN-YOUR-PROJECT.md`.
+- **Back up** regularly: set `"Backup": { "Every": "06:00:00" }` under `NexusMQ` in the server's settings (the server keeps the
+  newest 7 in `data\backups`), or run `nexusmq --key <master> backup --out D:\backups\` yourself; restore with
+  `nexusmq restore <file>`. See "Backup and restore" in `docs/USING-IN-YOUR-PROJECT.md`.
 - Handlers must be safe to run twice for the same message (delivery is at-least-once: a message being processed when a
   server fails is delivered again).

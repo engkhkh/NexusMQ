@@ -119,6 +119,17 @@ public sealed class NexusAdminClient
         _client.SendAsync<NexusAccessKeyInfo>(HttpMethod.Post, $"api/keys/{E(name)}/limits", new { RequestsPerSecond = requestsPerSecond, Burst = burst }, ct);
 
     /// <summary>
+    /// This server's scheduled backups (<c>NexusMQ:Backup:Every</c>): when the last one was written, its file, failures, and the
+    /// files kept. Each server answers for itself (followers and standbys too). Needs the Monitor right.
+    /// </summary>
+    public Task<NexusBackupStatus> GetBackupStatusAsync(CancellationToken ct = default) =>
+        _client.SendAsync<NexusBackupStatus>(HttpMethod.Get, "api/backup/status", null, ct);
+
+    /// <summary>Have the server write a backup to its backup folder now (broker-wide Manage). Returns the file written.</summary>
+    public Task<NexusBackupFileInfo> BackupNowAsync(CancellationToken ct = default) =>
+        _client.SendAsync<NexusBackupFileInfo>(HttpMethod.Post, "api/backup/now", null, ct);
+
+    /// <summary>
     /// Save a backup of everything the server holds (topology, every message including dead letters, scheduled and deferred
     /// ones, session state, runtime keys as hashes) to <paramref name="destination"/> as gzipped JSON. Needs a broker-wide
     /// Manage key. Any server can answer: a cluster follower or a standby backs up its own committed copy, so the backup

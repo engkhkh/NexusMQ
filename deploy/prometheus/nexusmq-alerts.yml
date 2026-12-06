@@ -72,3 +72,13 @@ groups:
           summary: "Messages were dead-lettered in {{ $labels.entity }}"
           description: "{{ $value | humanize }} in the last 10 minutes. Look at the dead-letter queue in the dashboard."
           runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqdeadletters"
+
+      - alert: NexusMQBackupTooOld
+        # Only where scheduled backups are on (NexusMQ:Backup:Every): the newest backup on any server is over two intervals old.
+        expr: (time() - max(nexusmq_backup_last_success_timestamp_seconds)) > 2 * max(nexusmq_backup_interval_seconds)
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "The newest NexusMQ backup is {{ $value | humanizeDuration }} old"
+          description: "Scheduled backups are not being written (failing, or every server skips them). Run nexusmq backup status on each server."
+          runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqbackuptooold"

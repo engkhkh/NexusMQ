@@ -25,7 +25,7 @@ Or use environment variables, which is better because the password stays out of 
 
 ```powershell
 $env:ASPNETCORE_URLS = "https://0.0.0.0:5681"
-$env:Kestrel__Certificates__Default__Path = "C:\projects-claude\NexusMQ\certs\nexusmq.pfx"
+$env:Kestrel__Certificates__Default__Path = "E:\projects-claude\NexusMQ\certs\nexusmq.pfx"
 $env:Kestrel__Certificates__Default__Password = "…"
 dotnet run --project src/NexusMQ.Server
 ```

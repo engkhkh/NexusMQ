@@ -429,6 +429,7 @@ public sealed partial class NexusAuthorizer
         if (route is "/stats" or "/topology" or "/metrics" or "/replication/status") return (NexusRights.Monitor, null);
         // Alertmanager reports alerts with a Monitor key; reading them needs Monitor too.
         if (route is "/alerts" or "/alerts/alertmanager") return (NexusRights.Monitor, null);
+        if (route is "/backup/status") return (NexusRights.Monitor, null); // when and where backups were taken; no data
         return (NexusRights.Manage, null); // anything new defaults to broker-wide manage
     }
 }

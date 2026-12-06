@@ -32,7 +32,7 @@ You can also run it by hand from the Actions tab (**Run workflow**) and type a v
 
 1. **Create the GitHub repository** and push this folder:
    ```powershell
-   cd C:\projects-claude\NexusMQ
+   cd E:\projects-claude\NexusMQ
    git init -b main
    git add .
    git commit -m "NexusMQ 1.7.0"

@@ -13,7 +13,7 @@
 
 | الطريقة | ماذا تفعل |
 |---|---|
-| **من مجلد الإعداد** (setup) | افتح `C:\projects-claude\NexusMQ\setup` واضغط مرتين على **`start-server.cmd`**. ستظهر نافذة سوداء — اتركها مفتوحة. |
+| **من مجلد الإعداد** (setup) | افتح `E:\projects-claude\NexusMQ\setup` واضغط مرتين على **`start-server.cmd`**. ستظهر نافذة سوداء — اتركها مفتوحة. |
 | **من Visual Studio** | افتح `NexusMQ.sln`، اختر المشروع **NexusMQ.Server** كمشروع بدء (Startup Project)، ثم اضغط **F5**. |
 
 عندما ترى في النافذة سطراً مثل `Now listening on: http://localhost:5680` فالخادم جاهز.

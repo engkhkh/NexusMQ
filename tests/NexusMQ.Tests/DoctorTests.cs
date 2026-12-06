@@ -153,4 +153,29 @@ public class DoctorTests
         var r = NexusDoctor.Diagnose([b, a, Raft("n3", "Follower")]);
         Assert.Contains("holds 4 message(s)", One(r, "dead letters", DoctorSeverity.Info).Message);
     }
+
+    [Fact]
+    public void Backups_off_overdue_failing_and_fine()
+    {
+        DoctorReport With(params NexusBackupStatus[] b)
+        {
+            var servers = new[] { Raft("n1", "Leader", match: """{"n2":100,"n3":100}""", contact: """{"n2":1,"n3":1}""", leaderContact: null),
+                Raft("n2", "Follower"), Raft("n3", "Follower") };
+            for (var i = 0; i < b.Length; i++) servers[i].Backup = b[i];
+            return NexusDoctor.Diagnose(servers);
+        }
+        var now = DateTimeOffset.UtcNow;
+        NexusBackupStatus Off() => new() { Enabled = false };
+        NexusBackupStatus On(DateTimeOffset? last, string? error = null, DateTimeOffset? failed = null) =>
+            new() { Enabled = true, EverySeconds = 3600, LastSuccessUtc = last, LastFile = "f.json.gz", LastError = error, LastFailureUtc = failed, Folder = "D:\\b" };
+
+        Assert.DoesNotContain(NexusDoctor.Diagnose([Raft("n1", "Leader")]).Findings, f => f.Check == "backups"); // older servers: silent
+        Assert.Equal("no scheduled backups", One(With(Off(), Off(), Off()), "backups", DoctorSeverity.Info).Message);
+        Assert.Contains("1 h ago on n2", One(With(Off(), On(now.AddHours(-1)), On(now.AddHours(-5))), "backups", DoctorSeverity.Ok).Message);
+        Assert.Contains("5 h old", One(With(Off(), On(now.AddHours(-5)), On(now.AddHours(-6))), "backups", DoctorSeverity.Warning).Message);
+        Assert.Contains("no backup has been written yet", One(With(On(null), On(null)), "backups", DoctorSeverity.Warning).Message);
+        var failing = With(Off(), On(now.AddHours(-1)), On(now.AddHours(-3), "disk full", now.AddMinutes(-5)));
+        Assert.Contains("n3 (localhost:5682): the last backup failed: disk full", One(failing, "backups", DoctorSeverity.Warning).Message);
+        Assert.Single(failing.Findings, f => f.Check == "backups" && f.Severity == DoctorSeverity.Ok); // n2's are fine
+    }
 }

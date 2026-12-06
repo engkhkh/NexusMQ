@@ -121,6 +121,39 @@ jobs:
           if (-not (Test-Path "$s\server\data\entities\orders.journal")) { throw "data is not in server\data" }
           Get-Process NexusMQ.Server | Stop-Process -Force
 
+      - name: Restore drill (scheduled backup on one server, restored into a new one)
+        shell: pwsh
+        run: |
+          $s = "$env:RUNNER_TEMP\setup"
+          $bk = "$env:RUNNER_TEMP\drill-backups"
+          function Wait-Up([int]$port) {
+            foreach ($i in 1..60) { try { Invoke-RestMethod "http://localhost:$port/api/health" | Out-Null; return } catch { Start-Sleep 1 } }
+            throw "the server on $port did not start"
+          }
+          $env:NexusMQ__DataDirectory = "$env:RUNNER_TEMP\drill-a"; $env:NexusMQ__Backup__Every = "00:00:02"; $env:NexusMQ__Backup__Folder = $bk
+          $a = Start-Process "$s\server\NexusMQ.Server.exe" -ArgumentList "--urls http://localhost:5692" -PassThru -WindowStyle Hidden
+          Wait-Up 5692
+          & "$s\nexusmq.cmd" --url http://localhost:5692 create queue drill; if ($LASTEXITCODE) { throw "create failed" }
+          foreach ($i in 1..25) { & "$s\nexusmq.cmd" --url http://localhost:5692 send drill "drill message $i" | Out-Null }
+          $start = Get-Date
+          do { Start-Sleep 1; $files = @(Get-ChildItem $bk -Filter "nexusmq-backup-*.json.gz" -ErrorAction SilentlyContinue | Where-Object LastWriteTime -gt $start) }
+          while ($files.Count -eq 0 -and ((Get-Date) - $start).TotalSeconds -lt 60)
+          if ($files.Count -eq 0) { throw "no scheduled backup was written to $bk" }
+          & "$s\nexusmq.cmd" --url http://localhost:5692 backup status
+          Stop-Process -Id $a.Id -Force
+
+          Remove-Item Env:NexusMQ__Backup__Every, Env:NexusMQ__Backup__Folder
+          $env:NexusMQ__DataDirectory = "$env:RUNNER_TEMP\drill-b"
+          $b = Start-Process "$s\server\NexusMQ.Server.exe" -ArgumentList "--urls http://localhost:5693" -PassThru -WindowStyle Hidden
+          Wait-Up 5693
+          $newest = ($files | Sort-Object LastWriteTime -Descending)[0].FullName
+          & "$s\nexusmq.cmd" backup inspect $newest
+          & "$s\nexusmq.cmd" --url http://localhost:5693 restore $newest; if ($LASTEXITCODE) { throw "restore failed" }
+          $stats = Invoke-RestMethod http://localhost:5693/api/stats
+          $drill = $stats | Where-Object path -eq "drill"
+          if ($drill.active -ne 25) { throw "expected 25 restored messages, found $($drill.active)" }
+          Stop-Process -Id $b.Id -Force
+
       - name: Install, check and remove the startup task
         shell: pwsh
         run: |

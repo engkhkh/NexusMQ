@@ -150,3 +150,35 @@ tests:
               summary: "Messages were dead-lettered in orders"
               description: "2 in the last 10 minutes. Look at the dead-letter queue in the dashboard."
               runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqdeadletters"
+
+  # Scheduled backups every hour: none written for 3 hours fires; one written every minute does not.
+  - interval: 1m
+    input_series:
+      - series: 'nexusmq_backup_interval_seconds{instance="n2"}'
+        values: '3600x200'
+      - series: 'nexusmq_backup_last_success_timestamp_seconds{instance="n2"}'
+        values: '0x200'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: NexusMQBackupTooOld
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: NexusMQBackupTooOld
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "The newest NexusMQ backup is 3h 0m 0s old"
+              description: "Scheduled backups are not being written (failing, or every server skips them). Run nexusmq backup status on each server."
+              runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqbackuptooold"
+  - interval: 1m
+    input_series:
+      - series: 'nexusmq_backup_interval_seconds{instance="n2"}'
+        values: '3600x200'
+      - series: 'nexusmq_backup_last_success_timestamp_seconds{instance="n2"}'
+        values: '0+60x200'
+      - series: 'nexusmq_backup_last_success_timestamp_seconds{instance="n3"}'
+        values: '0x200'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: NexusMQBackupTooOld
+        exp_alerts: []
