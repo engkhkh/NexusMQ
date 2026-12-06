@@ -28,7 +28,7 @@ public sealed class Phase14Tests
         var messages = NexusBinaryBatch.Parse(data);
         Assert.Equal(["a", "empty", "b"], messages.Select(m => m.Subject));
         Assert.Equal(new byte[] { 0xFF, 0x00, 0x7F }, messages[0].ToOutgoing().Body);
-        Assert.Empty(messages[1].ToOutgoing().Body);
+        Assert.Empty(messages[1].ToOutgoing().Body!);
         Assert.Equal(new byte[] { 1, 2 }, messages[2].ToOutgoing().Body);
         Assert.Equal("v", messages[0].Properties!["k"]);
     }

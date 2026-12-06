@@ -370,24 +370,26 @@ for m in json.load(sys.stdin):
         NexusMQ__Cluster__Nodes__2__Id=z NexusMQ__Cluster__Nodes__2__Url=http://localhost:5735
     }
     mx_send() { curl -s -o /dev/null -w '%{http_code}' -H 'X-Api-Key: master' -H 'Content-Type: application/json' -d "[{\"body\":\"$2\"}]" "localhost:$1/api/send/mx"; }
+    # A new leader answers 503 until its first entry is committed (a client retries): retry for up to 10 s, print the last code.
+    mx_send_ok() { local c; for _ in $(seq 1 20); do c=$(mx_send "$@"); [[ $c == 200 ]] && break; sleep 0.5; done; echo "$c"; }
     mx_active() { curl -s -H 'X-Api-Key: master' "localhost:$1/api/stats" | python3 -c "import json,sys;print(next((s['active'] for s in json.load(sys.stdin) if s['path']=='mx'),-1))"; }
     # shellcheck disable=SC2046
     { start x 5733 $(mx_env x 400); SRV="$OLD_SERVER" start y 5734 $(mx_env y 3000); SRV="$OLD_SERVER" start z 5735 $(mx_env z 3000); }
     LP=$(wait_leader 5733 5734 5735)
     check "mixed cluster: this version is elected with the older servers' votes" test "$LP" = 5733
     code -X PUT -H 'X-Api-Key: master' localhost:5733/api/queues/mx >/dev/null
-    check "mixed cluster: write confirmed" test "$(mx_send 5733 one)" = 200
+    check "mixed cluster: write confirmed" test "$(mx_send_ok 5733 one)" = 200
     stop x; sleep 1
     LP=$(for _ in $(seq 1 40); do L=$(leader_port 5734); [[ -n "$L" && "$L" != 5733 ]] && { echo "$L"; break; }; sleep 0.5; done)
     check "mixed cluster: the older servers elect one of themselves" test -n "$LP"
-    check "mixed cluster: write confirmed by the older servers" test "$(mx_send "$LP" two)" = 200
+    check "mixed cluster: write confirmed by the older servers" test "$(mx_send_ok "$LP" two)" = 200
     # shellcheck disable=SC2046
     start x 5733 $(mx_env x 400); sleep 3
     check "mixed cluster: this version rejoins without forcing an election" test "$(leader_port 5733)" = "$LP"
     stop "$(id_of_mx "$LP")"; sleep 1
     LP=$(for _ in $(seq 1 40); do L=$(leader_port 5733); [[ "$L" == 5733 ]] && { echo "$L"; break; }; sleep 0.5; done)
     check "mixed cluster: this version takes over with the remaining older server's vote" test "$LP" = 5733
-    check "mixed cluster: write confirmed" test "$(mx_send 5733 three)" = 200
+    check "mixed cluster: write confirmed" test "$(mx_send_ok 5733 three)" = 200
     check "mixed cluster: all three confirmed messages are there" test "$(mx_active 5733)" = 3
     for n in x y z; do stop $n; done
   fi
