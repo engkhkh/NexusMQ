@@ -91,18 +91,23 @@ ok "every dashboard query works"
 
 echo "== traces reach Jaeger"
 J=http://localhost:16686
-wait_for "Jaeger is up" 60 curl -fs "$J/api/services"
+wait_for "Jaeger is up" 90 curl -fs -o /dev/null "$J/"
 TRACE=4bf92f3577b34da6a3ce929d0e0e$(printf '%04x' $RANDOM)
 TP="00-$TRACE-00f067aa0ba902b7-01"
 curl -fs -X PUT -H "X-Api-Key: $KEY" "localhost:$L/api/queues/traced" >/dev/null || fail "create queue traced"
 curl -fs -X POST -H "X-Api-Key: $KEY" -H "traceparent: $TP" -H 'Content-Type: application/json' \
   -d "[{\"body\":\"hello\",\"properties\":{\"traceparent\":\"$TP\"}}]" "localhost:$L/api/send/traced" >/dev/null || fail "traced send"
 curl -fs -X POST -H "X-Api-Key: $KEY" "localhost:$L/api/receive/traced?mode=receiveanddelete" >/dev/null || fail "receive"
-spans() { curl -fs "$J/api/traces/$TRACE" | jq -r '[.data[0].spans[].operationName] | sort | join(",")'; }
-wait_for "the trace has the send request, publish and deliver spans" 60 bash -c \
-  "curl -fs '$J/api/traces/$TRACE' | jq -e '[.data[0].spans[].operationName] as \$n | (\$n | index(\"publish traced\")) and (\$n | index(\"deliver traced\")) and (\$n | index(\"POST /api/send/{**path}\"))' >/dev/null"
+# Span names of the trace, from Jaeger's API v3 (OTLP JSON) or, failing that, its older UI API.
+spans() {
+  { curl -fs "$J/api/v3/traces/$TRACE" || curl -fs "$J/api/traces/$TRACE"; } 2>/dev/null \
+    | jq -r '[.. | objects | select(has("spanId") or has("spanID")) | (.name // .operationName)] | sort | join(",")' 2>/dev/null
+}
+has_spans() { local n; n=$(spans); [[ $n == *"publish traced"* && $n == *"deliver traced"* && $n == *"POST /api/send/{**path}"* ]]; }
+wait_for "the trace has the send request, publish and deliver spans" 60 has_spans
 echo "   spans: $(spans)"
-curl -fs "$J/api/services" | jq -e '.data | index("nexusmq")' >/dev/null || fail "service nexusmq not in Jaeger"
+{ curl -fs "$J/api/v3/services" || curl -fs "$J/api/services"; } | jq -e '(.services // .data) | index("nexusmq")' >/dev/null \
+  || fail "service nexusmq not in Jaeger"
 ok "one trace from the traced request through publish to delivery"
 
 echo "== stop the leader (a clean stop: it hands over first)"
