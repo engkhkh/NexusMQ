@@ -211,8 +211,8 @@ consistency mode and etcd's serializable reads. The leader answers `?stale` requ
 ## Monitoring with Prometheus and Grafana
 
 `docker compose -f docker-compose.cluster.yml up -d --build` now also starts Prometheus (http://localhost:9090), Alertmanager
-(http://localhost:9093) and Grafana (http://localhost:3000, admin / admin), with the **NexusMQ cluster** dashboard as Grafana's
-home page.
+(http://localhost:9093), Grafana (http://localhost:3000, admin / admin), with the **NexusMQ cluster** dashboard as Grafana's
+home page, and Jaeger (http://localhost:16686) for traces of traced sends (see "Tracing" in `docs/USING-IN-YOUR-PROJECT.md`).
 
 - **Prometheus** (`deploy/prometheus/prometheus-cluster.yml`) scrapes every server with a Monitor-only key and `stale=true`, so
   followers answer from their own copy instead of sending Prometheus to the leader. Their queue numbers carry `copy="true"`; the

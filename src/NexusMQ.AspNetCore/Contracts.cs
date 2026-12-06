@@ -157,6 +157,15 @@ public sealed class NexusServerOptions
     public NexusClusterOptions Cluster { get; set; } = new();
     /// <summary>Scheduled backups to a folder on this server (<c>NexusMQ:Backup:Every</c>, <c>Folder</c>, <c>Keep</c>). Off by default.</summary>
     public NexusBackupOptions Backup { get; set; } = new();
+    /// <summary>
+    /// Export traces of sends and deliveries (and of requests from traced clients) to an OTLP endpoint such as Jaeger:
+    /// <c>NexusMQ:Tracing:OtlpEndpoint</c> (or <c>OTEL_EXPORTER_OTLP_ENDPOINT</c>). Off when not set.
+    /// </summary>
+    public NexusTracingOptions Tracing { get; set; } = new()
+    {
+        Sources = [NexusMQ.Client.NexusTracing.ServerSourceName, "Microsoft.AspNetCore"],
+        RecordUntracedRequests = false
+    };
 }
 
 public sealed class SessionRequest

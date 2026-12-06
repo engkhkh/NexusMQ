@@ -236,7 +236,10 @@ internal sealed class NexusWebSocketHandler
                     if (string.IsNullOrEmpty(f.Entity) || f.Messages is not { Count: > 0 })
                         throw new NexusException(NexusErrorCode.BadRequest, "send needs 'entity' and at least one message.");
                     _auth.Demand(_caller, NexusRights.Send, f.Entity);
-                    var r = _broker.Send(f.Entity, f.Messages.Select(m => m.ToOutgoing()).ToList(), f.RoutingKey);
+                    var outgoing = f.Messages.Select(m => m.ToOutgoing()).ToList();
+                    SendResult r;
+                    using (NexusServerTracing.StartPublish(f.Entity, outgoing))
+                        r = _broker.Send(f.Entity, outgoing, f.RoutingKey);
                     await SendOkAsync(f.Req, r);
                     break;
                 }
@@ -306,7 +309,10 @@ internal sealed class NexusWebSocketHandler
                     else Interlocked.Increment(ref sub.UnackedNoLock);
                 }
                 foreach (var r in batch)
+                {
+                    NexusServerTracing.Delivered(sub.Entity, r, "push");
                     await SendMessageAsync(sub.Id, r);
+                }
             }
         }
         catch (OperationCanceledException) { }
@@ -365,7 +371,10 @@ internal sealed class NexusWebSocketHandler
                                 else Interlocked.Increment(ref sub.UnackedNoLock);
                             }
                             foreach (var r in batch)
+                            {
+                                NexusServerTracing.Delivered(sub.Entity, r, "push");
                                 await SendMessageAsync(sub.Id, r);
+                            }
                             lastActivity = DateTimeOffset.UtcNow;
                             continue;
                         }

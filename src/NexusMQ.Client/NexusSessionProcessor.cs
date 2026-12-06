@@ -199,6 +199,7 @@ public sealed class NexusSessionProcessor : IAsyncDisposable
 
     private async Task HandleAsync(ProcessSessionMessageEventArgs args, NexusReceivedMessage message, IMessageSettler settler)
     {
+        using var activity = NexusTracing.StartProcessActivity(message, EntityPath); // continues the sender's trace
         try
         {
             await ProcessMessageAsync!(args).ConfigureAwait(false);
@@ -211,6 +212,7 @@ public sealed class NexusSessionProcessor : IAsyncDisposable
         }
         catch (Exception ex)
         {
+            NexusTracing.Failed(activity, ex);
             await RaiseError(ex).ConfigureAwait(false);
             if (_options.AutoCompleteMessages && !args.Settled && message.LockToken is not null)
             {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts docker-compose.cluster.yml (3 NexusMQ servers + Prometheus + Alertmanager + Grafana) and checks the monitoring end to end:
+# Starts docker-compose.cluster.yml (3 NexusMQ servers + Prometheus + Alertmanager + Grafana + Jaeger) and checks the monitoring end to end:
 # Prometheus scrapes every server, the alert rules pass their unit tests, every Grafana panel's query works, and stopping the
 # leader hands over and raises the right alerts, which reach every running server's alert inbox and clear when it is back. Needs docker, curl, jq, python3. Run from the repo root.
 set -euo pipefail
@@ -88,6 +88,22 @@ if bad:
     print("FAIL:", *bad, sep="\n  "); sys.exit(1)
 PY
 ok "every dashboard query works"
+
+echo "== traces reach Jaeger"
+J=http://localhost:16686
+wait_for "Jaeger is up" 60 curl -fs "$J/api/services"
+TRACE=4bf92f3577b34da6a3ce929d0e0e$(printf '%04x' $RANDOM)
+TP="00-$TRACE-00f067aa0ba902b7-01"
+curl -fs -X PUT -H "X-Api-Key: $KEY" "localhost:$L/api/queues/traced" >/dev/null || fail "create queue traced"
+curl -fs -X POST -H "X-Api-Key: $KEY" -H "traceparent: $TP" -H 'Content-Type: application/json' \
+  -d "[{\"body\":\"hello\",\"properties\":{\"traceparent\":\"$TP\"}}]" "localhost:$L/api/send/traced" >/dev/null || fail "traced send"
+curl -fs -X POST -H "X-Api-Key: $KEY" "localhost:$L/api/receive/traced?mode=receiveanddelete" >/dev/null || fail "receive"
+spans() { curl -fs "$J/api/traces/$TRACE" | jq -r '[.data[0].spans[].operationName] | sort | join(",")'; }
+wait_for "the trace has the send request, publish and deliver spans" 60 bash -c \
+  "curl -fs '$J/api/traces/$TRACE' | jq -e '[.data[0].spans[].operationName] as \$n | (\$n | index(\"publish traced\")) and (\$n | index(\"deliver traced\")) and (\$n | index(\"POST /api/send/{**path}\"))' >/dev/null"
+echo "   spans: $(spans)"
+curl -fs "$J/api/services" | jq -e '.data | index("nexusmq")' >/dev/null || fail "service nexusmq not in Jaeger"
+ok "one trace from the traced request through publish to delivery"
 
 echo "== stop the leader (a clean stop: it hands over first)"
 case $L in 5680) SVC=nexusmq-1;; 5681) SVC=nexusmq-2;; 5682) SVC=nexusmq-3;; esac

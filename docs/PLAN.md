@@ -499,6 +499,29 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   self-contained setup: scheduled backup on one server, restored into a new one, all 25 messages back.
 - Docs paths now point to `E:\projects-claude` (the folder moved).
 
+## Distributed tracing (Phase 28, 1.26)
+- Client (`NexusTracing`, ActivitySource `NexusMQ.Client`): a `send {entity}` Producer activity; every message sent carries the
+  current W3C context as application properties `traceparent` / `tracestate` (computed when serializing, so the caller's message
+  object is not changed; a message that already has one keeps it). Processors and session processors run each handler in a
+  `process {entity}` Consumer activity whose parent is the message's context (`Diagnostic-Id` from Azure Service Bus is read too);
+  failures set the status and record the exception. `NexusTracing.StartProcessActivity` for hand-written receive loops.
+- Server (ActivitySource `NexusMQ.Server`): `publish {entity}` around storing a send (child of the traced request, linked to
+  every message's context) over HTTP and WebSocket, and `deliver {entity}` when a traced message goes to a consumer (pull or push).
+  Untraced traffic makes no spans. Traced requests are named after their route (`POST /api/send/{**path}`).
+- `NexusOtlpExporter`: an OTLP/HTTP JSON exporter with no package dependencies (the build has no NuGet access, and apps should not
+  need OpenTelemetry packages to see a trace): ActivityListener on the configured sources, honours the caller's sampled flag,
+  drops beyond 20,000 queued spans, posts every 2 s. Server: `NexusMQ:Tracing` (`OtlpEndpoint`, `ServiceName`, or the standard
+  `OTEL_*` variables), with only requests from traced callers recorded. Apps: `AddNexusMQTracing(...)` (also names their
+  requests after the route). With the OpenTelemetry SDK, `AddSource("NexusMQ.Client")` is enough.
+- `docker-compose.cluster.yml`: Jaeger (16686, OTLP 4318) and the servers export to it.
+- Tests: a real server with a stand-in OTLP collector: a request → send → server request, publish and deliver → handler, all one
+  trace with the right parents (fails when the context is not put on the message); untraced traffic exports nothing; a message's
+  own `traceparent` is kept; the OTLP JSON (hex ids, kinds, typed attributes, status). `scripts/check-monitoring.sh` sends a traced
+  message to the cluster and finds the request, publish and deliver spans in Jaeger. Also run by hand: the getting-started OrderApi
+  with `AddNexusMQTracing`, one trace across order-api and nexusmq (`POST /orders` → `send orders` → `POST /api/send/{**path}` →
+  `publish orders` → `deliver orders` → `process orders`).
+- Test runner (local) now disposes `IAsyncDisposable` test classes, as xUnit does.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -540,6 +563,8 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   disaster-recovery runbook, and a getting-started guide for new .NET projects.
 - **Phase 27 (done)**: scheduled backups inside the server (followers take them, leader skips), status in the CLI,
   dashboard, doctor, metrics and an alert; restore drill on Windows in CI.
-- **Phase 28 (next)**: distributed tracing with OpenTelemetry: the sender's trace context travels on each message
-  (`traceparent`), so one trace shows the HTTP request, the send, the server and the handler; Jaeger in the compose file.
+- **Phase 28 (done)**: distributed tracing: `traceparent` on every message, spans in the client and the server, an OTLP exporter
+  with no dependencies (`AddNexusMQTracing`), Jaeger in the cluster compose file.
+- **Phase 29 (next)**: message priorities (like RabbitMQ's `x-max-priority`): a queue option `MaxPriority`, `Priority` on each
+  message, higher ones delivered first, order kept within a priority, sessions and the cluster included.
 - **Later**: a published benchmark on proper hardware.

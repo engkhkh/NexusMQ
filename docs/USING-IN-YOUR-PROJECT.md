@@ -185,6 +185,22 @@ older servers too: a server before 1.12 refuses the binary send once and the cli
   topology and peek are then answered by that server (locked counts and totals are only on the leader).
 - OpenTelemetry: `builder.Services.AddOpenTelemetry().WithMetrics(m => m.AddMeter("NexusMQ"))` in the app that hosts the broker.
 
+## Tracing (OpenTelemetry)
+Every send carries the sender's trace on the message (W3C `traceparent` application property), and handlers run inside it, so
+**one trace** shows your HTTP request, the send, the server storing and delivering the message, and the handler that processed
+it, across services.
+
+- **Your apps**, with no extra packages: `builder.Services.AddNexusMQTracing(o => { o.OtlpEndpoint = "http://localhost:4318"; o.ServiceName = "order-api"; });`
+  It exports the app's incoming requests (named after their routes), NexusMQ sends and handler runs as OTLP to Jaeger, Grafana Tempo
+  or an OpenTelemetry Collector.
+- **Already using the OpenTelemetry SDK?** Add the source instead: `.WithTracing(t => t.AddSource("NexusMQ.Client"))`.
+- **The server**: `NexusMQ:Tracing:OtlpEndpoint` (or `OTEL_EXPORTER_OTLP_ENDPOINT`) exports `publish {entity}` and `deliver {entity}` spans,
+  and the requests of traced clients. Untraced traffic (health checks, metric scrapes, servers talking to each other) makes no spans.
+  `docker-compose.cluster.yml` includes Jaeger: http://localhost:16686.
+- Receiving yourself (no processor)? `using var activity = NexusTracing.StartProcessActivity(message, "orders");` continues the
+  sender's trace. A message that already has a `traceparent` keeps it when sent on. Azure Service Bus' `Diagnostic-Id` is read too.
+- Nothing is recorded unless something listens; the trace context is passed on either way.
+
 ## Security: give each app its own key
 By default the API is open, which is fine on your own machine. Before exposing it on a network, add keys to the server's `appsettings.json`
 (see the README's "Access keys" section) and give each app only what it needs:

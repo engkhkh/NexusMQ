@@ -185,7 +185,19 @@ Click **DLQ** to see it, or **resubmit DLQ** after fixing the cause to send it b
 The two apps share only the message shape (`OrderPlaced`). In a real solution put such records in a small shared class
 library, or let each side have its own copy (JSON is matched by property names).
 
-## 5. The command line tool (optional, handy)
+## 5. See it as one trace (optional)
+
+Start Jaeger (`docker run --rm -p 16686:16686 -p 4318:4318 -e JAEGER_LISTEN_HOST=0.0.0.0 jaegertracing/jaeger:latest`), start the
+server with `set NexusMQ__Tracing__OtlpEndpoint=http://localhost:4318`, and add one line to OrderApi's `Program.cs`, before `builder.Build()`:
+
+```csharp
+builder.Services.AddNexusMQTracing(o => { o.OtlpEndpoint = "http://localhost:4318"; o.ServiceName = "order-api"; });
+```
+
+Send an order again and open http://localhost:16686: one trace holds `POST /orders` → `send orders` (order-api) →
+`POST /api/send/{**path}` → `publish orders` (nexusmq) → `deliver orders` → `process orders` (order-api, your handler).
+
+## 6. The command line tool (optional, handy)
 
 ```powershell
 dotnet tool install -g NexusMQ.Cli --add-source E:\projects-claude\NexusMQ\nupkg
@@ -194,7 +206,7 @@ nexusmq --key change-me peek "orders/$deadletter"
 nexusmq --key change-me doctor
 ```
 
-## 6. What to use for what
+## 7. What to use for what
 
 | You want | Use |
 |---|---|
@@ -209,7 +221,7 @@ nexusmq --key change-me doctor
 
 More examples (sessions, filters, exchanges, an embedded broker inside your own app, settings): `docs/USING-IN-YOUR-PROJECT.md`.
 
-## 7. Before production
+## 8. Before production
 
 - **Keys:** do not use the master key in apps. Create one per app with only what it needs:
   `nexusmq --key <master> keys create order-api --rights Send,Listen --entity orders`, and put that secret in the app's settings

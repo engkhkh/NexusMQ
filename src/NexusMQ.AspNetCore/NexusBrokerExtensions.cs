@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NexusMQ.Core;
 using NexusMQ.Core.Persistence;
@@ -51,6 +52,12 @@ public static class NexusBrokerExtensions
         services.AddHostedService<NexusStandbyService>();
         services.AddHostedService<NexusShutdownService>();
         services.AddSingleton<NexusBackupScheduler>();
+        services.AddHostedService(sp =>
+        {
+            var o = sp.GetRequiredService<IOptions<NexusServerOptions>>().Value;
+            return new NexusOtlpExporter(Options.Create(o.Tracing), sp.GetRequiredService<ILogger<NexusOtlpExporter>>(),
+                o.Cluster.NodeId is { Length: > 0 } id ? id : null);
+        });
         services.AddHostedService(sp => sp.GetRequiredService<NexusBackupScheduler>());
         services.AddSingleton(sp =>
         {
@@ -161,6 +168,15 @@ public static class NexusBrokerExtensions
             var raw = (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "";
             var route = raw.StartsWith(routePrefix, StringComparison.OrdinalIgnoreCase) ? raw[routePrefix.Length..] : raw;
             if (!route.StartsWith('/')) route = "/" + route;
+            // Name a traced request after its route ("POST /api/send/{**path}"), as OpenTelemetry's instrumentation would.
+            if (System.Diagnostics.Activity.Current is { Recorded: true, Source.Name: "Microsoft.AspNetCore" } request)
+            {
+                request.DisplayName = $"{http.Request.Method} {raw}";
+                request.SetTag("http.request.method", http.Request.Method);
+                request.SetTag("http.route", raw);
+                request.SetTag("url.path", http.Request.Path.Value);
+                http.Response.OnStarting(() => { request.SetTag("http.response.status_code", http.Response.StatusCode); return Task.CompletedTask; });
+            }
             var (right, entity) = NexusAuthorizer.RequirementFor(route, http.Request.RouteValues, ctx.Arguments);
             var action = $"{http.Request.Method} {route}";
             // Manage actions that change something, and backups (they export every message).
@@ -359,7 +375,9 @@ public static class NexusBrokerExtensions
         {
             var messages = await NexusBinaryBatch.ReadAsync(http.Request);
             if (messages.Count == 0) throw new NexusException(NexusErrorCode.BadRequest, "Send at least one message.");
-            return b.Send(path, messages.Select(m => m.ToOutgoing()).ToList(), routingKey);
+            var outgoing = messages.Select(m => m.ToOutgoing()).ToList();
+            using var span = NexusServerTracing.StartPublish(path, outgoing);
+            return b.Send(path, outgoing, routingKey);
         });
 
         // Long-poll receive: waits up to `wait` seconds for messages.
@@ -367,6 +385,7 @@ public static class NexusBrokerExtensions
             string path, int? max, int? wait, string? mode) =>
         {
             var received = await b.ReceiveAsync(path, Math.Clamp(max ?? 1, 1, 1000), Wait(wait, opts), ParseMode(mode), ctx.RequestAborted);
+            foreach (var r in received) NexusServerTracing.Delivered(path, r, "pull");
             return received.Select(MessageResponse.From).ToList();
         });
 

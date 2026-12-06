@@ -194,6 +194,7 @@ public sealed class NexusProcessor : IAsyncDisposable
     private async Task HandleAsync(NexusReceivedMessage message, IMessageSettler settler, CancellationToken ct)
     {
         var args = new ProcessMessageEventArgs(message, settler, ct);
+        using var activity = NexusTracing.StartProcessActivity(message, EntityPath); // continues the sender's trace
         using var renewCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var renewTask = message.LockToken is not null && _options.MaxAutoLockRenewalDuration > TimeSpan.Zero
             ? RenewLoopAsync(message, settler, renewCts.Token)
@@ -208,6 +209,7 @@ public sealed class NexusProcessor : IAsyncDisposable
         }
         catch (Exception ex)
         {
+            NexusTracing.Failed(activity, ex);
             await renewCts.CancelAsync().ConfigureAwait(false);
             await RaiseError(ex).ConfigureAwait(false);
             if (_options.AutoCompleteMessages && !args.Settled && message.LockToken is not null)

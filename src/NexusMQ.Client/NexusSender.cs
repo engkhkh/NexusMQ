@@ -37,6 +37,20 @@ public sealed class NexusSender
     private async Task<NexusSendResult> SendMessagesAsync(IEnumerable<NexusMessage> messages, string? routingKey, CancellationToken ct)
     {
         var list = messages as IReadOnlyList<NexusMessage> ?? messages.ToList();
+        using var activity = NexusTracing.StartSend(EntityPath, list); // its context goes on every message (traceparent)
+        try
+        {
+            return await SendCoreAsync(list, routingKey, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            NexusTracing.Failed(activity, ex);
+            throw;
+        }
+    }
+
+    private async Task<NexusSendResult> SendCoreAsync(IReadOnlyList<NexusMessage> list, string? routingKey, CancellationToken ct)
+    {
         var url = $"api/send/{NexusClient.Encode(EntityPath)}";
         if (routingKey is not null) url += $"?routingKey={Uri.EscapeDataString(routingKey)}";
 
@@ -67,7 +81,7 @@ public sealed class NexusSender
         m.To,
         m.ReplyTo,
         m.SessionId,
-        Properties = m.ApplicationProperties.Count > 0 ? m.ApplicationProperties : null,
+        Properties = NexusTracing.PropertiesWithTrace(m),
         BodyBase64 = base64 ? Convert.ToBase64String(m.Body) : null,
         BodyLength = base64 ? (int?)null : m.Body.Length,
         ScheduledEnqueueTimeUtc = m.ScheduledEnqueueTime,
