@@ -690,6 +690,63 @@ public sealed class MessageEntity
             foreach (var x in DeadLetterQueue.Export()) yield return x;
     }
 
+    /// <summary>
+    /// Restore messages from a backup (<see cref="Export"/> output) into this entity. Each gets a new sequence number; its
+    /// enqueue time, delivery count, expiry, schedule, deferral and dead-letter details are kept. Locked messages come back
+    /// active, and a schedule that has passed makes the message active. Duplicate detection learns the message ids.
+    /// </summary>
+    internal int Import(IEnumerable<BrokerMessage> messages)
+    {
+        var now = _time.GetUtcNow();
+        var count = 0;
+        lock (_gate)
+        {
+            foreach (var original in messages)
+            {
+                var m = original.Clone();
+                m.SequenceNumber = _nextSequence++;
+                m.State = m.State switch
+                {
+                    MessageState.Deferred => MessageState.Deferred,
+                    MessageState.Scheduled when m.ScheduledEnqueueTimeUtc > now => MessageState.Scheduled,
+                    _ => MessageState.Active
+                };
+                switch (m.State)
+                {
+                    case MessageState.Scheduled: _scheduled[m.SequenceNumber] = m; break;
+                    case MessageState.Deferred: _deferred[m.SequenceNumber] = m; break;
+                    default: _active[m.SequenceNumber] = m; break;
+                }
+                if (Options.DuplicateDetectionWindow is not null && !string.IsNullOrEmpty(m.MessageId))
+                    _seenMessageIds[m.MessageId] = m.EnqueuedTimeUtc;
+                _store.Put(Path, m);
+                count++;
+            }
+            if (count > 0) Signal();
+        }
+        return count;
+    }
+
+    /// <summary>Restore session state from a backup (the <c>/$sessionstate</c> part of <see cref="Export"/>).</summary>
+    internal int ImportSessionState(IEnumerable<BrokerMessage> states)
+    {
+        var count = 0;
+        lock (_gate)
+        {
+            foreach (var original in states)
+            {
+                if (string.IsNullOrEmpty(original.SessionId)) continue;
+                var st = original.Clone();
+                if (_sessionState.TryGetValue(st.SessionId!, out var old)) _store.Remove(StatePath, old.SequenceNumber);
+                st.SequenceNumber = _nextStateSequence++;
+                _sessionState[st.SessionId!] = st;
+                _store.Put(StatePath, st);
+                count++;
+            }
+        }
+        return count;
+    }
+
     public int Purge()
     {
         lock (_gate)

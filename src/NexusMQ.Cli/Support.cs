@@ -9,7 +9,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Switches =
-        ["json", "session", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "firing", "strict", "move", "copy", "none"];
+        ["json", "session", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "firing", "strict", "merge", "no-keys", "dry-run", "move", "copy", "none"];
 
     private readonly List<string> _positional = [];
     private readonly List<(string Name, string? Value)> _options = [];
@@ -50,6 +50,14 @@ internal static class Out
         var widths = headers.Select((h, i) => Math.Max(h.Length, all.Count == 0 ? 0 : all.Max(r => r[i].Length))).ToArray();
         Console.WriteLine(string.Join("  ", headers.Select((h, i) => h.PadRight(widths[i]))));
         foreach (var r in all) Console.WriteLine(string.Join("  ", r.Select((c, i) => c.PadRight(widths[i]))));
+    }
+
+    public static void BackupInfo(string file, NexusBackupSummary s)
+    {
+        Console.WriteLine($"{Path.GetFullPath(file)}  ({s.Bytes / 1024.0:N0} KB)");
+        Console.WriteLine($"  taken {s.CreatedUtc.ToLocalTime():g} from {(s.NodeId is null ? "" : s.NodeId + ", ")}{s.Role}, version {s.ServerVersion ?? "?"}, position {s.Position:N0}"
+            + (s.LeaderContactMs is > 0 ? $" (heard from the leader {s.LeaderContactMs} ms before)" : ""));
+        Console.WriteLine($"  {s}");
     }
 
     public static void Doctor(DoctorReport r)
@@ -161,6 +169,9 @@ internal static class Help
           nexusmq keys rotate <name> [--grace seconds]
           nexusmq keys delete <name>
           nexusmq alerts [--firing]                                     alerts received from Prometheus Alertmanager
+          nexusmq backup [--out file-or-folder]                         save everything (messages, topology, keys) to a .json.gz
+          nexusmq backup inspect <file>                                 what a backup holds
+          nexusmq restore <file> [--merge] [--no-keys] [--dry-run]      load a backup into this server or cluster
           nexusmq doctor [--strict]                                     check every --url server and say what to fix
                        (leader, quorum, lag, clocks, versions, keys, HTTPS, alerts, dead letters; docs/RUNBOOK.md)
           nexusmq audit [--max 50] [--actor name] [--result denied]     management actions and denied requests

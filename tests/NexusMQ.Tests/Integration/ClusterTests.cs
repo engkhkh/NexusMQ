@@ -366,6 +366,50 @@ public sealed class ClusterTests : IDisposable
     }
 
     [Fact]
+    public async Task A_backup_from_a_follower_restores_into_a_cluster_and_reaches_every_server()
+    {
+        using var client = new NexusClient(AllUrls, "master");
+        await client.Admin.CreateQueueAsync("bk");
+        for (var i = 0; i < 30; i++) await client.CreateSender("bk").SendMessageAsync(new NexusMessage($"m{i}"));
+        var leader = await LeaderId();
+        var follower = _ports.Keys.First(id => id != leader);
+
+        // From the follower alone (it answers backups from its own committed copy, not 503)
+        await using var viaFollower = new NexusClient(Url(follower), "master", new NexusClientOptions { FailoverWaitTime = TimeSpan.Zero });
+        using var file = new MemoryStream();
+        NexusBackupSummary summary = null!;
+        var until = DateTime.UtcNow.AddSeconds(10);
+        do
+        {
+            file.SetLength(0);
+            summary = await viaFollower.Admin.BackupAsync(file);
+            if (summary.Messages == 30) break;
+            await Task.Delay(200); // the follower applies the last sends a moment after the leader confirmed them
+        } while (DateTime.UtcNow < until);
+        Assert.Equal((30L, follower, "Follower"), (summary.Messages, summary.NodeId, summary.Role));
+
+        // Restore into the cluster under another name: delete the queue, restore, and every server has the messages.
+        await client.Admin.DeleteQueueAsync("bk");
+        file.Position = 0;
+        var r = await client.Admin.RestoreAsync(file);
+        Assert.Equal(30, r.Restored["bk"]);
+        foreach (var id in _ports.Keys)
+        {
+            await using var c = new NexusClient(Url(id), "master", new NexusClientOptions { StaleReads = true, FailoverWaitTime = TimeSpan.Zero });
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            int active;
+            do
+            {
+                active = (await c.Admin.GetStatsAsync()).SingleOrDefault(x => x.Path == "bk")?.Active ?? 0;
+                if (active == 30) break;
+                await Task.Delay(100);
+            } while (DateTime.UtcNow < deadline);
+            Assert.Equal(30, active);
+        }
+        Assert.Equal(["m0", "m1", "m2"], (await client.CreateReceiver("bk").PeekMessagesAsync(3)).Select(m => m.BodyAsString));
+    }
+
+    [Fact]
     public async Task Restarted_node_catches_up()
     {
         var leader = await LeaderId();

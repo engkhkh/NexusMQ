@@ -119,6 +119,8 @@ public static class NexusBrokerExtensions
                     && !rest.StartsWithSegments("/health") && !rest.StartsWithSegments("/replication") && !rest.StartsWithSegments("/raft")
                     // Alerts are kept per server, outside the cluster: they must arrive and show even with no leader.
                     && !rest.StartsWithSegments("/alerts")
+                    // A backup can be taken from any server: a follower or standby exports its own committed copy.
+                    && !(HttpMethods.IsGet(http.Request.Method) && rest == "/backup")
                     // Read-only requests that ask for it (?stale) are answered from this server's copy (see NexusNode.Reads).
                     && !(HttpMethods.IsGet(http.Request.Method) && IsStaleCapable(rest) && NexusNode.WantsStale(http)
                          && node.AcceptsStaleRead(http, out staleRefused)))
@@ -159,7 +161,8 @@ public static class NexusBrokerExtensions
             if (!route.StartsWith('/')) route = "/" + route;
             var (right, entity) = NexusAuthorizer.RequirementFor(route, http.Request.RouteValues, ctx.Arguments);
             var action = $"{http.Request.Method} {route}";
-            var audited = right == NexusRights.Manage && !HttpMethods.IsGet(http.Request.Method);
+            // Manage actions that change something, and backups (they export every message).
+            var audited = right == NexusRights.Manage && (!HttpMethods.IsGet(http.Request.Method) || route == "/backup");
             var ip = http.Connection.RemoteIpAddress?.ToString();
             IReadOnlyList<NexusAccessKey>? caller = null;
             var node = http.RequestServices.GetRequiredService<NexusNode>();
@@ -280,6 +283,9 @@ public static class NexusBrokerExtensions
             return $"rights={k.Rights}; entities={(k.Entities is { Count: > 0 } e ? string.Join(",", e) : "*")}"
                    + (k.RequestsPerSecond is { } r ? $"; rps={r}" : "");
         if (args.OfType<BindingDefinition>().FirstOrDefault() is { } b) return $"{b.Exchange} --[{b.RoutingKey}]--> {b.Destination}";
+        if (args.OfType<List<BrokerMessage>>().FirstOrDefault() is { } restored) return $"messages={restored.Count}";
+        if (args.OfType<TopologySnapshot>().FirstOrDefault() is { } topo)
+            return $"queues={topo.Queues.Count}; topics={topo.Topics.Count}; exchanges={topo.Exchanges.Count}; bindings={topo.Bindings.Count}";
         if (args.OfType<QueueOptions>().FirstOrDefault() is { } q)
             return $"maxDelivery={q.MaxDeliveryCount}; lock={q.LockDuration}; session={q.RequiresSession}"
                    + (q.ForwardTo is not null ? $"; forwardTo={q.ForwardTo}" : "");
@@ -428,6 +434,22 @@ public static class NexusBrokerExtensions
             a.SetLimits(Caller(a, h), name, req.RequestsPerSecond, req.Burst));
 
         api.MapGet("/audit", (NexusAuditLog log, int? max, string? actor, string? result) => log.Recent(max ?? 100, actor, result));
+
+        // Backup and restore (broker-wide Manage). A backup comes from any server; a restore goes to the leader or primary,
+        // in steps so large backups fit in requests: topology first, then each entity's messages in batches, then keys.
+        api.MapGet("/backup", async (NexusNode node, HttpContext http) => Results.Ok(await node.ExportBackupAsync(http.RequestAborted)));
+        api.MapPost("/restore/topology", (NexusNode node, TopologySnapshot topology) =>
+        {
+            node.Broker.ImportTopology(topology);
+            return Results.Ok(new { queues = topology.Queues.Count, topics = topology.Topics.Count, exchanges = topology.Exchanges.Count, bindings = topology.Bindings.Count });
+        });
+        api.MapPost("/restore/messages/{**path}", (NexusNode node, string path, List<BrokerMessage> messages) =>
+            Results.Ok(new { restored = node.Broker.ImportMessages(path, messages) }));
+        api.MapPost("/restore/keys", (NexusAuthorizer auth, RestoreKeysRequest body) =>
+        {
+            var (added, skipped) = auth.ImportKeys(body.Keys);
+            return Results.Ok(new { added, skipped });
+        });
 
         // Alert inbox: Alertmanager's webhook (Monitor right), and the list the dashboards show. Answered by every server.
         api.MapPost("/alerts/alertmanager", (NexusAlertInbox inbox, AlertmanagerPayload payload) =>

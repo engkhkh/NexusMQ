@@ -754,6 +754,24 @@ public sealed class RaftNode : IDisposable
         return new InflightAppend(Call(), cts);
     }
 
+    /// <summary>
+    /// The committed state this server has applied, as one consistent snapshot (what a new follower would be sent), with the
+    /// log index it is at. Works on any member: a follower's copy is the leader's committed state up to that index.
+    /// </summary>
+    public async Task<(ReplicationSnapshot Snapshot, long Index)> ExportCommittedAsync(CancellationToken ct = default)
+    {
+        await ApplyLock.WaitAsync(ct);
+        try
+        {
+            long index;
+            lock (_gate) index = _log.LastApplied;
+            var snapshot = ReplicationApplier.ExportStore(_store, index);
+            snapshot.KeysPayload = ExportKeys?.Invoke();
+            return (snapshot, index);
+        }
+        finally { ApplyLock.Release(); }
+    }
+
     private async Task SendSnapshotAsync(ClusterMember peer, long term)
     {
         ReplicationSnapshot snapshot;

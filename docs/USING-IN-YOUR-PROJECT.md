@@ -1,5 +1,8 @@
 # Using NexusMQ in your own project
 
+**New to NexusMQ?** Start with [`GETTING-STARTED.md`](GETTING-STARTED.md): a web API and a console app talking through
+NexusMQ, step by step from `dotnet new`. This page is the reference.
+
 NexusMQ ships as **3 NuGet packages** (already built in the `nupkg` folder):
 
 | Package | Add it to | What it gives you |
@@ -216,6 +219,29 @@ For the strongest guarantees, run 3 servers in cluster mode and give your app al
 builder.Services.AddNexusMQClient("http://mq-1:5680,http://mq-2:5680,http://mq-3:5680", key);
 ```
 A send that returned OK is stored on a majority, so losing any one server loses nothing. See `docs/CLUSTER.md`.
+
+## Backup and restore
+
+```powershell
+nexusmq --url http://mq-1:5680 --key <master> backup --out D:\backups\     # one file: nexusmq-backup-20261206-091500.json.gz
+nexusmq backup inspect D:\backups\nexusmq-backup-20261206-091500.json.gz    # what is in it
+nexusmq --url http://new-server:5680 --key <master> restore D:\backups\nexusmq-backup-20261206-091500.json.gz
+```
+- **In a backup:** queues, topics, subscriptions (rules), exchanges and bindings; every stored message with its properties,
+  enqueue time, delivery count, schedule and deferral; dead letters with their reason; session state; runtime access keys
+  (their hashes, so the same secrets keep working after a restore; configuration keys are not included). Gzipped JSON.
+- **From any server:** a cluster follower or a standby answers from its own committed copy, so backups need not load the
+  leader. In a cluster it is one consistent snapshot; on a single server each entity is exported atomically (a message
+  being moved at that moment, e.g. dead-lettered, can appear twice, never not at all).
+- **Restore** goes to the leader or primary (give all URLs; the client finds it): topology first, then the messages in
+  batches, then keys whose names do not exist yet. Messages get new sequence numbers; everything else is kept. In a cluster
+  every server gets them (a majority confirms each batch). Restoring into entities that already hold messages is refused
+  (it would duplicate them) unless `--merge`; `--dry-run` checks without changing anything; `--no-keys` skips keys.
+- Both need a broker-wide **Manage** key and are recorded in the audit log. `nexusmq backup` writes to a temporary
+  name and renames when complete, so a failed backup never looks like a good one.
+- From code: `await admin.BackupAsync(stream)` / `await admin.RestoreAsync(stream)`. To back up every night, schedule
+  `nexusmq backup --out <folder>` (Windows Task Scheduler, cron) and delete old files after a while.
+- Lost a cluster's majority for good? See `docs/RUNBOOK.md`, "Rebuilding from a backup".
 
 ## Running it in Docker
 From the NexusMQ folder: `docker compose up -d --build`. Your apps then use `http://localhost:5680` (or `http://nexusmq:5680` from other

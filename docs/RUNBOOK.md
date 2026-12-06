@@ -39,8 +39,8 @@ Commands below use `nexusmq --url <all servers> --key <key>`, shortened to `nexu
 within a few seconds, with no data loss. Do **not** wipe a server's data folder to "fix" it: that throws away its copy of the
 confirmed messages.
 
-If servers are lost for good (disk gone) and only a minority is left, the cluster cannot elect a leader on its own. Contact
-whoever owns the deployment before rebuilding: rebuilding from a minority can lose confirmed messages.
+If servers are lost for good (disk gone) and only a minority is left, the cluster cannot elect a leader on its own:
+see [Rebuilding from a backup](#rebuilding-from-a-backup).
 
 ## NexusMQMoreThanOneLeader
 
@@ -124,6 +124,22 @@ dropping packets? Is a server's CPU starved so heartbeats arrive late?
 `nexusmq … resend 'orders/$deadletter' <seq>` (one). Remove ones you do not want with `delete-message`.
 
 ---
+
+## Rebuilding from a backup
+
+**When:** a cluster lost its majority for good (2 of 3 disks gone), or a single server's data is lost or damaged.
+
+1. **Take a backup of what is left**, if any server still runs: a follower answers backups even with no leader.
+   `nexusmq --url http://<surviving server>:5680 --key <master> backup --out D:\recovery\`
+   Its copy holds everything it had applied: confirmed messages up to the moment it lost contact (`backup inspect` shows
+   how long it had not heard from the leader). Otherwise use your latest scheduled backup.
+2. **Start a new, empty cluster** (new data folders, same keys in configuration; `docs/CLUSTER.md`) and wait for a leader
+   (`nexusmq … doctor`).
+3. **Restore:** `nexusmq --url <all new servers> --key <master> restore D:\recovery\<file>.json.gz` (try `--dry-run` first).
+4. Point applications at the new servers' URLs if they changed. Stop the old survivor so nothing writes to it.
+
+Messages sent after the backup was taken are not in it. Messages in the backup that were already processed before the
+failure may be delivered again: handlers must cope with a repeat (at-least-once).
 
 ## Open broker
 

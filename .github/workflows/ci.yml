@@ -80,7 +80,7 @@ jobs:
       # Samples, CLI, access keys, rate limits, HTTPS, primary/standby failover, Raft leader kill, membership changes,
       # minority refusal, upgrade from the previous version and benchmarks, each against real servers.
       - name: Run scripts/live-regression.sh
-        run: ONLY="samples cli keys https ha cluster restart upgrade bench" WORK="$RUNNER_TEMP/regression" ./scripts/live-regression.sh
+        run: ONLY="samples cli keys backup https ha cluster restart upgrade bench" WORK="$RUNNER_TEMP/regression" ./scripts/live-regression.sh
 
       - name: Upload server logs
         if: failure()

@@ -576,6 +576,50 @@ public sealed partial class Broker : IDisposable
         return snapshot;
     }
 
+    // ================================================================ restore from a backup
+
+    public const string SessionStateSuffix = "/$sessionstate";
+
+    /// <summary>
+    /// Create what a backup's topology describes (queues, topics, subscriptions with their rules, exchanges, bindings), keeping
+    /// entities that already exist but updating their options to the backup's. Forwarding is set once every target exists.
+    /// </summary>
+    public void ImportTopology(TopologySnapshot topology)
+    {
+        static QueueOptions NoForward(QueueOptions o)
+        {
+            var c = System.Text.Json.JsonSerializer.Deserialize<QueueOptions>(System.Text.Json.JsonSerializer.Serialize(o))!;
+            c.ForwardTo = null;
+            c.ForwardDeadLetteredMessagesTo = null;
+            return c;
+        }
+        foreach (var q in topology.Queues) CreateQueue(q.Name, NoForward(q.Options));
+        foreach (var t in topology.Topics)
+        {
+            CreateTopic(t.Name, t.DuplicateDetectionWindow);
+            foreach (var s in t.Subscriptions) CreateSubscription(t.Name, s.Name, NoForward(s.Options), s.Rules);
+        }
+        foreach (var e in topology.Exchanges) CreateExchange(e.Name, e.Type);
+        foreach (var q in topology.Queues.Where(q => q.Options.ForwardTo is not null || q.Options.ForwardDeadLetteredMessagesTo is not null))
+            CreateQueue(q.Name, q.Options);
+        foreach (var t in topology.Topics)
+            foreach (var s in t.Subscriptions.Where(s => s.Options.ForwardTo is not null || s.Options.ForwardDeadLetteredMessagesTo is not null))
+                CreateSubscription(t.Name, s.Name, s.Options, s.Rules);
+        foreach (var b in topology.Bindings) Bind(b);
+    }
+
+    /// <summary>
+    /// Add a backup's stored messages to an entity path: "queue", "queue/$deadletter", "queue/$sessionstate", and the same
+    /// under "topic/subscriptions/name". The entity must exist (restore the topology first). Returns how many were added.
+    /// </summary>
+    public int ImportMessages(string path, IReadOnlyList<BrokerMessage> messages)
+    {
+        var trimmed = path.Trim('/');
+        if (trimmed.EndsWith(SessionStateSuffix, StringComparison.OrdinalIgnoreCase))
+            return GetEntity(trimmed[..^SessionStateSuffix.Length]).ImportSessionState(messages);
+        return GetEntity(trimmed).Import(messages);
+    }
+
     // ================================================================ maintenance & stats
 
     public List<EntityStats> GetStats()

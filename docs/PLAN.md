@@ -457,6 +457,30 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   sabotage-checked), a test against three real servers (healthy, a wrong key, then a stopped follower reported as quorum at
   risk), and the `cluster` regression runs the CLI with a server stopped (warning, exit 0, `--strict` exit 1) and after it is back.
 
+## Backup and restore, getting started guide (Phase 26, 1.24)
+- `GET /api/backup` (broker-wide Manage, audited): topology, every entity's stored messages (dead letters, scheduled,
+  deferred, session state) and runtime keys (hashes). In a cluster any member answers from its committed state
+  (`RaftNode.ExportCommittedAsync`, under the apply lock: one consistent snapshot, like the one a new follower gets; the
+  standby guard lets it through on followers); a standby from its copy under its apply gate; otherwise from the broker
+  (`ExportState`, each entity atomic: a message moved between entities at that instant can appear twice, never vanish).
+- Restore in steps, so large backups fit in requests and every step goes through the normal write path (the Raft commit
+  barrier in a cluster, the replication log on a primary): `POST /api/restore/topology` (`Broker.ImportTopology`: forwarding
+  set after every target exists), `POST /api/restore/messages/{path}` in batches of 500 messages / 4 MB
+  (`MessageEntity.Import`: new sequence numbers; enqueue time, delivery count, expiry, schedule, deferral and dead-letter
+  details kept; locked → active; a passed schedule → active; duplicate detection learns the ids; session state too),
+  `POST /api/restore/keys` (`ImportKeys`: only names that do not exist).
+- Client `BackupAsync` / `RestoreAsync` (refuses entities that already hold messages unless merging; dry run) and
+  `NexusBackups` (gzipped file, format check, summary); CLI `backup [--out]`, `backup inspect`, `restore [--merge]
+  [--no-keys] [--dry-run]`.
+- `docs/GETTING-STARTED.md`: a new web API (sender + background handler) and console app from `dotnet new`, with the local
+  package feed, dead letters and the CLI. Run as written against real servers before publishing.
+- Runbook: "Rebuilding from a backup" (a cluster that lost its majority for good).
+- Tests: broker export/import of everything (forwarding order, locked/deferred/scheduled states, session state, dedup;
+  sabotage-checked); two real servers (1,200 messages in batches, dead letters, a runtime key's secret working on the new
+  server, dry run, 409 on a second restore, merge, Manage right, audit); a cluster backup from a follower restored into the
+  cluster and visible on every server; regression scenario `backup` with the CLI (gzip, inspect, dry run, restore, refusal,
+  data surviving a restart of the restored server, a non-backup file refused).
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -494,7 +518,8 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   shown on the dashboards and in the CLI, keys as Bearer tokens.
 - **Phase 25 (done)**: runbooks for every alert (`runbook_url`, shown on the dashboard, CLI and Alertmanager) and
   `nexusmq doctor`, which checks a cluster, pair or server and says what to fix.
-- **Phase 26 (next)**: backup and restore: `nexusmq backup` (a consistent snapshot of the messages, topology and keys to a
-  file, from any server) and `nexusmq restore` into a new server or cluster, tested, with a disaster-recovery runbook for a
-  cluster that has lost its majority for good.
+- **Phase 26 (done)**: backup and restore (`nexusmq backup` from any server, `nexusmq restore` into a server or cluster),
+  disaster-recovery runbook, and a getting-started guide for new .NET projects.
+- **Phase 27 (next)**: scheduled backups inside the server (`Backup:Every`, folder, how many to keep, taken from a follower
+  when there is one), reported by the doctor and the dashboard, and a restore drill in CI on Windows.
 - **Later**: a published benchmark on proper hardware.

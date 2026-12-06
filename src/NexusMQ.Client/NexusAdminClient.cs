@@ -119,6 +119,106 @@ public sealed class NexusAdminClient
         _client.SendAsync<NexusAccessKeyInfo>(HttpMethod.Post, $"api/keys/{E(name)}/limits", new { RequestsPerSecond = requestsPerSecond, Burst = burst }, ct);
 
     /// <summary>
+    /// Save a backup of everything the server holds (topology, every message including dead letters, scheduled and deferred
+    /// ones, session state, runtime keys as hashes) to <paramref name="destination"/> as gzipped JSON. Needs a broker-wide
+    /// Manage key. Any server can answer: a cluster follower or a standby backs up its own committed copy, so the backup
+    /// does not load the leader; the summary says which server and role it came from.
+    /// </summary>
+    public async Task<NexusBackupSummary> BackupAsync(Stream destination, CancellationToken ct = default)
+    {
+        var backup = await _client.SendAsync<System.Text.Json.JsonElement>(HttpMethod.Get, "api/backup", null, ct).ConfigureAwait(false);
+        var counting = new CountingStream(destination);
+        await using (var gzip = new System.IO.Compression.GZipStream(counting, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+        await using (var writer = new System.Text.Json.Utf8JsonWriter(gzip))
+            backup.WriteTo(writer);
+        return NexusBackups.Summarize(backup, counting.Written);
+    }
+
+    /// <summary>
+    /// Restore a backup into this server or cluster (the leader or primary; clients find it): creates the topology, adds the
+    /// messages entity by entity in batches, then the runtime keys that do not exist yet. Messages get new sequence numbers and
+    /// keep everything else (enqueue time, delivery count, dead-letter reason, schedule, deferral, session state).
+    /// Refuses when an entity in the backup already holds messages here, unless <paramref name="merge"/> (then they are added).
+    /// With <paramref name="dryRun"/> it only checks and reports. Needs a broker-wide Manage key. Like any send, a batch retried
+    /// after a failover can be added twice.
+    /// </summary>
+    public async Task<NexusRestoreResult> RestoreAsync(Stream source, bool merge = false, bool restoreKeys = true, bool dryRun = false,
+        IProgress<string>? progress = null, CancellationToken ct = default)
+    {
+        var bytes = source.CanSeek ? source.Length - source.Position : 0;
+        using var doc = NexusBackups.Read(source);
+        var root = doc.RootElement;
+        var result = new NexusRestoreResult { Backup = NexusBackups.Summarize(root, bytes), DryRun = dryRun };
+        var entities = NexusBackups.Entities(root).ToList();
+
+        if (!merge)
+        {
+            var stats = await GetStatsAsync(ct).ConfigureAwait(false);
+            var busy = new List<string>();
+            foreach (var (path, _) in entities)
+            {
+                if (path.EndsWith(NexusBackups.SessionStateSuffix, StringComparison.OrdinalIgnoreCase)) continue;
+                var dlq = path.EndsWith(NexusBackups.DeadLetterSuffix, StringComparison.OrdinalIgnoreCase);
+                var basePath = dlq ? path[..^NexusBackups.DeadLetterSuffix.Length] : path;
+                var s = stats.FirstOrDefault(x => x.Path.Equals(basePath, StringComparison.OrdinalIgnoreCase));
+                if (s is not null && (dlq ? s.DeadLetter : s.Active + s.Locked + s.Scheduled + s.Deferred) > 0) busy.Add(path);
+            }
+            if (busy.Count > 0)
+                throw new NexusClientException("Conflict", 409,
+                    $"These entities already hold messages here: {string.Join(", ", busy)}. Restore into an empty server, or merge to add the backup's messages to them.");
+        }
+        if (dryRun) return result;
+
+        var topology = root.TryGetProperty("topology", out var t) ? t.GetRawText() : "{}";
+        await PostRawAsync("api/restore/topology", topology, ct).ConfigureAwait(false);
+        progress?.Report($"topology: {result.Backup.Queues} queue(s), {result.Backup.Topics} topic(s), {result.Backup.Exchanges} exchange(s)");
+        foreach (var (path, messages) in entities)
+        {
+            var added = 0;
+            foreach (var batch in NexusBackups.Batches(messages))
+            {
+                var r = await PostRawAsync("api/restore/messages/" + NexusClient.Encode(path), batch, ct).ConfigureAwait(false);
+                added += r.GetProperty("restored").GetInt32();
+            }
+            result.Restored[path] = added;
+            progress?.Report($"{path}: {added:N0}");
+        }
+        if (restoreKeys && NexusBackups.Str(root, "keys") is { Length: > 0 } keys)
+        {
+            var r = await PostRawAsync("api/restore/keys", System.Text.Json.JsonSerializer.Serialize(new { keys }), ct).ConfigureAwait(false);
+            result.KeysAdded = r.GetProperty("added").GetInt32();
+            result.KeysSkipped = r.GetProperty("skipped").GetInt32();
+            progress?.Report($"keys: {result.KeysAdded} added, {result.KeysSkipped} already there");
+        }
+        return result;
+    }
+
+    private Task<System.Text.Json.JsonElement> PostRawAsync(string url, string json, CancellationToken ct) =>
+        _client.SendAsync<System.Text.Json.JsonElement>(HttpMethod.Post, url,
+            () => new StringContent(json, System.Text.Encoding.UTF8, "application/json"), ct);
+
+    private sealed class CountingStream(Stream inner) : Stream
+    {
+        public long Written { get; private set; }
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => inner.Flush();
+        public override Task FlushAsync(CancellationToken ct) => inner.FlushAsync(ct);
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) { inner.Write(buffer, offset, count); Written += count; }
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default)
+        {
+            await inner.WriteAsync(buffer, ct).ConfigureAwait(false);
+            Written += buffer.Length;
+        }
+    }
+
+    /// <summary>
     /// Alerts this server received from Prometheus Alertmanager (firing first, then resolved within the last 24 h). Every server
     /// keeps its own list, so this works on followers and with no leader.
     /// </summary>

@@ -157,6 +157,35 @@ if want keys; then
 fi
 
 # ------------------------------------------------------------------------------------------ HTTPS
+# ------------------------------------------------------------------------------------------ backup and restore
+if want backup; then
+  say "Backup and restore with the CLI (durable servers, restart after restore)"
+  start bsrc 5704 NexusMQ__ApiKey=master
+  start bdst 5705 NexusMQ__ApiKey=master
+  S=(--url http://localhost:5704 --key master); D=(--url http://localhost:5705 --key master)
+  cli "${S[@]}" create queue jobs --max-delivery 1 >/dev/null
+  cli "${S[@]}" create topic news >/dev/null; cli "${S[@]}" create subscription news all >/dev/null
+  cli "${S[@]}" send jobs "job" --count 700 >/dev/null
+  cli "${S[@]}" send news "headline" >/dev/null
+  cli "${S[@]}" send jobs "tomorrow" --delay 86400 >/dev/null
+  cli "${S[@]}" receive jobs --deadletter >/dev/null
+  BK="$WORK/backup-test.json.gz"
+  check "backup writes a gzipped file" bash -c "dotnet '$CLI_DLL' --url http://localhost:5704 --key master backup --out '$BK' >/dev/null && gzip -t '$BK'"
+  check "backup inspect counts what is in it" bash -c "dotnet '$CLI_DLL' backup inspect '$BK' | grep -q '701 message(s), 1 dead letter(s)'"
+  check "restore --dry-run changes nothing" bash -c "dotnet '$CLI_DLL' --url http://localhost:5705 --key master restore '$BK' --dry-run >/dev/null && [ \"\$(curl -s -H 'X-Api-Key: master' localhost:5705/api/stats)\" = '[]' ]"
+  check "restore into an empty server" cli "${D[@]}" restore "$BK"
+  check "restored: active, scheduled and dead letters" bash -c "curl -s -H 'X-Api-Key: master' localhost:5705/api/stats | python3 -c \"
+import json,sys
+s={x['path']:x for x in json.load(sys.stdin)}
+j=s['jobs']; assert (j['active'], j['scheduled'], j['deadLetter']) == (699, 1, 1), j
+assert s['news/subscriptions/all']['active'] == 1\""
+  check "restoring twice is refused (exit 1)" bash -c "! dotnet '$CLI_DLL' --url http://localhost:5705 --key master restore '$BK' 2>/dev/null"
+  stop bdst; start bdst 5705 NexusMQ__ApiKey=master
+  check "restored messages survive a restart of the new server" bash -c "curl -s -H 'X-Api-Key: master' localhost:5705/api/stats | grep -q '\"active\":699'"
+  check "a non-backup file is refused" bash -c "echo '{}' > '$WORK/not-a-backup.json'; ! dotnet '$CLI_DLL' --url http://localhost:5705 --key master restore '$WORK/not-a-backup.json' 2>/dev/null"
+  stop bsrc; stop bdst
+fi
+
 if want https; then
   say "HTTPS: Kestrel certificate, HTTP + WebSocket (wss) through the CLI"
   openssl req -x509 -newkey rsa:2048 -nodes -keyout "$WORK/key.pem" -out "$WORK/cert.pem" -days 2 -subj "/CN=localhost" \

@@ -356,6 +356,29 @@ public sealed partial class NexusAuthorizer
         lock (_gate) Save(keys, raiseEvent: false);
     }
 
+    /// <summary>
+    /// Add runtime keys from a backup (<see cref="ExportKeysJson"/>). Keys whose name already exists here, or is a configuration
+    /// key, are left as they are. Returns how many were added and how many skipped.
+    /// </summary>
+    public (int Added, int Skipped) ImportKeys(string? json)
+    {
+        var incoming = string.IsNullOrEmpty(json) ? [] : JsonSerializer.Deserialize<List<StoredAccessKey>>(json, FileJson) ?? [];
+        lock (_gate)
+        {
+            var keys = new List<StoredAccessKey>(_stored);
+            var added = 0;
+            foreach (var k in incoming)
+            {
+                if (keys.Any(x => x.Name.Equals(k.Name, StringComparison.OrdinalIgnoreCase))
+                    || _configKeys.Any(x => x.Name.Equals(k.Name, StringComparison.OrdinalIgnoreCase))) continue;
+                keys.Add(k);
+                added++;
+            }
+            if (added > 0) Save(keys);
+            return (added, incoming.Count - added);
+        }
+    }
+
     private void Save(List<StoredAccessKey> keys, bool raiseEvent = true)
     {
         if (_keyFile is not null)

@@ -4,6 +4,9 @@
 
 A self-hosted message broker in C# / .NET 10 that combines **RabbitMQ routing** (direct, fanout, topic and headers exchanges) with **Azure Service Bus semantics** (queues, topics and subscriptions, peek-lock, dead-letter queues, TTL, scheduled and deferred messages, duplicate detection).
 
+**First time?** [`docs/GETTING-STARTED.md`](docs/GETTING-STARTED.md) builds a web API and a console app that talk through NexusMQ,
+step by step from `dotnet new`.
+
 See [`docs/PLAN.md`](docs/PLAN.md) for the architecture and roadmap, and
 **[`docs/USING-IN-YOUR-PROJECT.md`](docs/USING-IN-YOUR-PROJECT.md) for how to add NexusMQ to your own apps** (NuGet packages in `nupkg/`).
 

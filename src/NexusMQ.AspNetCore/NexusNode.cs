@@ -86,6 +86,33 @@ public sealed class ReplicationStatus
     public string? LeaderUrl { get; init; }
 }
 
+/// <summary>A NexusMQ backup (<c>GET {api}/backup</c>; <c>nexusmq backup</c> saves it gzipped).</summary>
+public sealed class NexusBackup
+{
+    public string Format { get; init; } = "nexusmq-backup";
+    public int FormatVersion { get; init; } = 1;
+    public DateTimeOffset CreatedUtc { get; init; }
+    public string? ServerVersion { get; init; }
+    /// <summary>Cluster member it was taken from (null outside a cluster).</summary>
+    public string? NodeId { get; init; }
+    public string Role { get; init; } = "";
+    /// <summary>Raft log index or replication position the backup is at.</summary>
+    public long Position { get; init; }
+    /// <summary>On a follower: how long since it heard from the leader (how old its copy may be).</summary>
+    public long? LeaderContactMs { get; init; }
+    public TopologySnapshot Topology { get; init; } = new();
+    /// <summary>Stored messages per entity path ("orders", "orders/$deadletter", "orders/$sessionstate", ...).</summary>
+    public Dictionary<string, List<BrokerMessage>> Entities { get; init; } = new();
+    /// <summary>Runtime access keys as stored (names, rights and SHA-256 hashes, never secrets).</summary>
+    public string? Keys { get; init; }
+}
+
+/// <summary>Body of <c>POST {api}/restore/keys</c>: the backup's <see cref="NexusBackup.Keys"/>.</summary>
+public sealed class RestoreKeysRequest
+{
+    public string? Keys { get; init; }
+}
+
 internal static class NexusVersion
 {
     /// <summary>The package version (e.g. 1.23.0), without the source-link commit suffix.</summary>
@@ -373,6 +400,54 @@ public sealed class NexusNode : IDisposable
             Cluster = Raft?.Status(),
             AppendsReceived = Raft is null ? null : RaftAppendsReceived.Now(),
             LeaderUrl = LeaderUrl
+        };
+    }
+
+    /// <summary>
+    /// Everything this server holds, for <c>GET {api}/backup</c>: topology, every entity's stored messages (dead letters,
+    /// scheduled, deferred and session state included) and the runtime keys (hashes only). In a cluster, from this server's
+    /// committed state (any member: one consistent snapshot); on a standby, from its copy; otherwise from the broker, each
+    /// entity exported atomically (a message moving between entities at that moment can appear twice, never not at all).
+    /// </summary>
+    public async Task<NexusBackup> ExportBackupAsync(CancellationToken ct = default)
+    {
+        ReplicationSnapshot snapshot;
+        long position;
+        if (Raft is not null)
+        {
+            (snapshot, position) = await Raft.ExportCommittedAsync(ct);
+        }
+        else if (Role == NexusRole.Standby)
+        {
+            if (_store is InMemoryMessageStore)
+                throw new NexusException(NexusErrorCode.BadRequest, "This standby keeps no copy (in-memory storage): back up the primary.");
+            await ApplyGate.WaitAsync(ct);
+            try
+            {
+                position = AppliedPosition;
+                snapshot = ReplicationApplier.ExportStore(_store, position);
+                snapshot.KeysPayload = _auth.ExportKeysJson();
+            }
+            finally { ApplyGate.Release(); }
+        }
+        else
+        {
+            position = _replicationLog?.Position ?? 0;
+            snapshot = Broker.ExportState(position);
+            snapshot.KeysPayload = _auth.ExportKeysJson();
+        }
+        var st = Raft?.Status();
+        return new NexusBackup
+        {
+            CreatedUtc = DateTimeOffset.UtcNow,
+            ServerVersion = NexusVersion.Current,
+            NodeId = st?.NodeId,
+            Role = RoleName,
+            Position = position,
+            LeaderContactMs = st?.Role == RaftRole.Leader ? 0 : st?.LeaderContactMs,
+            Topology = snapshot.Topology,
+            Entities = snapshot.Entities.Where(e => e.Value.Count > 0).ToDictionary(e => e.Key, e => e.Value),
+            Keys = snapshot.KeysPayload
         };
     }
 

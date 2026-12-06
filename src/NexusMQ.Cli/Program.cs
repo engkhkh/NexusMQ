@@ -229,6 +229,49 @@ try
             break;
         }
 
+        case "backup":
+        {
+            if (a.Next() is "inspect")
+            {
+                var file = a.Required("backup file");
+                await using var input = File.OpenRead(file);
+                var info = NexusBackups.Inspect(input);
+                if (json) { Out.Json(info, jsonOut); break; }
+                Out.BackupInfo(file, info);
+                break;
+            }
+            var path = a.Opt("out") ?? NexusBackups.DefaultFileName();
+            if (path.EndsWith(Path.DirectorySeparatorChar) || path.EndsWith(Path.AltDirectorySeparatorChar)) Directory.CreateDirectory(path);
+            if (Directory.Exists(path)) path = Path.Combine(path, NexusBackups.DefaultFileName());
+            var tmp = path + ".partial";
+            NexusBackupSummary summary;
+            await using (var output = File.Create(tmp))
+                summary = await admin.BackupAsync(output, cts.Token);
+            File.Move(tmp, path, overwrite: true); // a cancelled or failed backup never leaves a half-written file under the real name
+            if (json) { Out.Json(new { file = Path.GetFullPath(path), summary }, jsonOut); break; }
+            Out.BackupInfo(path, summary);
+            break;
+        }
+
+        case "restore":
+        {
+            var file = a.Required("backup file");
+            await using var input = File.OpenRead(file);
+            var dry = a.Has("dry-run");
+            var progress = json ? null : new Progress<string>(line => Console.WriteLine("  " + line));
+            var r = await admin.RestoreAsync(input, merge: a.Has("merge"), restoreKeys: !a.Has("no-keys"), dryRun: dry, progress, cts.Token);
+            if (json) { Out.Json(r, jsonOut); break; }
+            if (dry)
+            {
+                Out.BackupInfo(file, r.Backup);
+                Console.WriteLine($"Dry run: nothing changed. {client.CurrentEndpoint} can take it{(a.Has("merge") ? " (merging)" : "")}.");
+                break;
+            }
+            Console.WriteLine($"Restored {r.Restored.Values.Sum():N0} message(s) into {r.Restored.Count} entit{(r.Restored.Count == 1 ? "y" : "ies")}"
+                + (r.KeysAdded + r.KeysSkipped > 0 ? $"; keys: {r.KeysAdded} added, {r.KeysSkipped} already there" : "") + ".");
+            break;
+        }
+
         case "doctor":
         {
             // Checks every server given with --url and says what to fix. Exit code 1 on errors (or warnings with --strict).
