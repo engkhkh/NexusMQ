@@ -587,6 +587,17 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   is removed); a cluster where the processor is listed by the new leader after the old one is killed; CLI regression with a
   listening CLI. 331 tests.
 
+## 1.29.1: "server not started" now says so (from a build log on Windows)
+- Reported: running `Sample.Benchmark` with no server ended, after the 15 s connect timeout, in `TaskCanceledException` →
+  `TimeoutException` instead of "connection refused". "localhost" gave two addresses; one was refused, the other never answered,
+  and `NexusConnect` waited for it. Now, once a loopback address is refused, the other loopback addresses get 3 s
+  (`NexusConnect.LoopbackGrace`; a server on the same machine answers at once), then the refusal is reported. Other addresses
+  are not affected. Test: 127.0.0.1 refused plus a silent 127.0.0.2 fails in 3 s with ConnectionRefused (20 s timeout before).
+- `Sample.Benchmark`, `Sample.Producer` and `Sample.Consumer` check the server first and print "Cannot reach NexusMQ at …: start
+  the server first" with exit code 1.
+- The test project no longer prints ~370 xUnit1051 warnings per build (`NoWarn`: the tests bound their own waits); the two
+  xUnit1031 tests (blocking `.Result` / `Task.WaitAll`) now await. 332 tests.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.

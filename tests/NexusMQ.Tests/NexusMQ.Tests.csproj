@@ -10,6 +10,9 @@
          Studio 2026 runs it natively, so the VSTest packages (Microsoft.NET.Test.Sdk, xunit.runner.visualstudio,
          coverlet.collector) are no longer needed. -->
     <OutputType>Exe</OutputType>
+    <!-- xUnit1051 ("pass TestContext.Current.CancellationToken") would flag ~370 calls. The tests bound their own waits
+         (timeouts on every receive and wait loop), so passing the runner's token changes nothing; keep the build output readable. -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

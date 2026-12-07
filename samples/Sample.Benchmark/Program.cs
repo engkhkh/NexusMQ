@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using NexusMQ.Client;
 
@@ -11,6 +11,15 @@ var key = args.ElementAtOrDefault(2) is { Length: > 0 } k && k != "-" ? k : Envi
 var bodyBytes = int.TryParse(args.ElementAtOrDefault(3), out var bb) ? bb : 0;
 var binary = Environment.GetEnvironmentVariable("NEXUSMQ_BINARY") != "0";
 await using var client = new NexusClient(url, key, new NexusClientOptions { BinaryBodies = binary });
+
+// Server not running? Say so plainly instead of failing with a connection error deep inside the first call.
+try { await client.Admin.GetStatsAsync(); }
+catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+{
+    Console.Error.WriteLine($"Cannot reach NexusMQ at {url}: {ex.Message}");
+    Console.Error.WriteLine("Start the server first (setup\\start-server.cmd, or run the NexusMQ.Server project), or pass its URL as the first argument.");
+    Environment.Exit(1);
+}
 var payload = new byte[bodyBytes];
 Random.Shared.NextBytes(payload);
 NexusMessage Make(string text) => bodyBytes > 0 ? new NexusMessage(payload) : new NexusMessage(text);

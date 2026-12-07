@@ -67,7 +67,7 @@ public class PriorityTests
     }
 
     [Fact]
-    public void Sessions_stay_in_order_and_the_highest_priority_picks_the_session()
+    public async Task Sessions_stay_in_order_and_the_highest_priority_picks_the_session()
     {
         using var b = New();
         b.CreateQueue("chat", new QueueOptions { MaxPriority = 10, RequiresSession = true });
@@ -75,7 +75,7 @@ public class PriorityTests
         var e = b.GetEntity("chat");
         var (session, _) = e.TryAcceptSession(null);
         Assert.Equal("s1", session!.SessionId);                               // holds the priority-9 message
-        var got = e.ReceiveFromSessionAsync("s1", session.SessionLockToken, 10, TimeSpan.Zero, ReceiveMode.ReceiveAndDelete).Result;
+        var got = await e.ReceiveFromSessionAsync("s1", session.SessionLockToken, 10, TimeSpan.Zero, ReceiveMode.ReceiveAndDelete);
         Assert.Equal(["s1-first", "s1-second"], got.Select(r => Text(r.Message))); // FIFO inside the session
         var (next, _) = e.TryAcceptSession(null);
         Assert.Equal("s3", next!.SessionId);                                  // priority 5 before s2's 1

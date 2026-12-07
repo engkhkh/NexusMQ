@@ -129,7 +129,7 @@ public sealed class ReadModelStoreTests : IDisposable
     }
 
     [Fact]
-    public void Changes_applied_while_the_index_is_built_are_not_lost()
+    public async Task Changes_applied_while_the_index_is_built_are_not_lost()
     {
         var copy = new ReadModelStore(new SlowReads(new FileMessageStore(Path.Combine(_dir, "slow"))));
         _stores.Add(copy);
@@ -148,7 +148,7 @@ public sealed class ReadModelStoreTests : IDisposable
             })).ToArray();
             Thread.Sleep(2);
             _ = copy.GetStats();  // builds the index while the writers are still writing (reads are slow)
-            Task.WaitAll(writers);
+            await Task.WhenAll(writers);
             Assert.Equal((round + 1) * 4 * 1_000, copy.GetStats().Single().Active); // that index missed nothing
         }
     }

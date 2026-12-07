@@ -2,6 +2,15 @@
 
 var url = args.FirstOrDefault() ?? "http://localhost:5680";
 await using var client = new NexusClient(url);
+
+// Server not running? Say so plainly instead of failing with a connection error deep inside the first call.
+try { await client.Admin.GetStatsAsync(); }
+catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+{
+    Console.Error.WriteLine($"Cannot reach NexusMQ at {url}: {ex.Message}");
+    Console.Error.WriteLine("Start the server first (setup\\start-server.cmd, or run the NexusMQ.Server project), or pass its URL as the first argument.");
+    Environment.Exit(1);
+}
 Console.WriteLine($"Consumer connected to {url}. Press Ctrl+C to stop.");
 
 // Make sure the entities exist even if the producer has not run yet (create calls are idempotent).

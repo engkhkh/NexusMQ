@@ -40,24 +40,49 @@ public static class NexusConnect
         return new NetworkStream(await ConnectAnyAsync(addresses, port, ct).ConfigureAwait(false), ownsSocket: true);
     }
 
+    /// <summary>
+    /// After one loopback address refuses, how long the other loopback addresses still get. A server on this machine answers
+    /// at once, so one that has not by then will not: report "refused" (nothing is listening) instead of waiting for the
+    /// connect timeout. Seen on Windows: "localhost" → ::1 refused, 127.0.0.1 held by something that never answers, and the
+    /// caller got a 15 s timeout instead of "connection refused" when the server was simply not started.
+    /// </summary>
+    internal static TimeSpan LoopbackGrace { get; set; } = TimeSpan.FromSeconds(3);
+
     /// <summary>Connect to whichever of <paramref name="addresses"/> answers first (all tried at once).</summary>
     internal static async Task<Socket> ConnectAnyAsync(IReadOnlyList<IPAddress> addresses, int port, CancellationToken ct)
     {
         using var race = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var attempts = addresses.Select(a => AttemptAsync(a, port, race.Token)).ToList();
+        var attempts = addresses.ToDictionary(a => AttemptAsync(a, port, race.Token), a => a);
         Exception? last = null;
+        Task? deadline = null;
         while (attempts.Count > 0)
         {
-            var done = await Task.WhenAny(attempts).ConfigureAwait(false);
-            attempts.Remove(done);
-            if (done.IsCompletedSuccessfully)
+            var done = deadline is null
+                ? await Task.WhenAny(attempts.Keys).ConfigureAwait(false)
+                : await Task.WhenAny(attempts.Keys.Append(deadline)).ConfigureAwait(false);
+            if (done == deadline)
+            {
+                // The rest are on this machine and still silent: nothing will answer there.
+                race.Cancel();
+                foreach (var other in attempts.Keys)
+                    _ = other.ContinueWith(t => { if (t.IsCompletedSuccessfully) t.Result.Dispose(); }, TaskScheduler.Default);
+                ct.ThrowIfCancellationRequested();
+                throw last!;
+            }
+            var attempt = (Task<Socket>)done;
+            var address = attempts[attempt];
+            attempts.Remove(attempt);
+            if (attempt.IsCompletedSuccessfully)
             {
                 race.Cancel(); // stop the others; close any that still manage to connect
-                foreach (var other in attempts)
+                foreach (var other in attempts.Keys)
                     _ = other.ContinueWith(t => { if (t.IsCompletedSuccessfully) t.Result.Dispose(); }, TaskScheduler.Default);
-                return done.Result;
+                return attempt.Result;
             }
-            last = done.Exception?.InnerException ?? last;
+            last = attempt.Exception?.InnerException ?? last;
+            if (deadline is null && IPAddress.IsLoopback(address) && last is SocketException { SocketErrorCode: SocketError.ConnectionRefused }
+                && attempts.Count > 0 && attempts.Values.All(IPAddress.IsLoopback))
+                deadline = Task.Delay(LoopbackGrace, race.Token);
         }
         ct.ThrowIfCancellationRequested();
         throw last ?? new SocketException((int)SocketError.ConnectionRefused);
