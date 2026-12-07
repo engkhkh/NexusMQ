@@ -553,6 +553,38 @@ public sealed class ClusterTests : IDisposable
     }
 
     [Fact]
+    public async Task Limits_hold_after_a_leader_change_and_evictions_are_replicated()
+    {
+        using var client = new NexusClient(AllUrls, "master");
+        await client.Admin.CreateQueueAsync("capped", new NexusQueueOptions { MaxSizeInBytes = 3000, Overflow = NexusOverflowPolicy.DropOldest });
+        var sender = client.CreateSender("capped");
+        for (var i = 0; i < 3; i++) await sender.SendMessageAsync(new NexusMessage(new string((char)('a' + i), 1000)));
+
+        Kill(await LeaderId());
+        NexusEntityStats? stats = null;
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (stats is null && DateTime.UtcNow < until)
+        {
+            try { stats = (await client.Admin.GetStatsAsync()).Single(s => s.Path == "capped"); }
+            catch (NexusClientException) { await Task.Delay(200); }
+        }
+        Assert.NotNull(stats);
+        Assert.Equal((3000L, 1.0), (stats!.SizeBytes, stats.FillRatio)); // the new leader counted the stored bytes
+
+        await sender.SendMessageAsync(new NexusMessage(new string('d', 1000))); // drops "a"
+        Kill(await LeaderId());
+        Start(_ports.Keys.First(id => _servers[id] is null));
+        List<string>? bodies = null;
+        until = DateTime.UtcNow.AddSeconds(20);
+        while (bodies is null && DateTime.UtcNow < until)
+        {
+            try { bodies = (await client.CreateReceiver("capped").PeekMessagesAsync(10)).Select(m => m.BodyAsString[..1]).ToList(); }
+            catch (NexusClientException) { await Task.Delay(200); }
+        }
+        Assert.Equal(["b", "c", "d"], bodies); // the drop was committed, not only done on the old leader
+    }
+
+    [Fact]
     public async Task Restarted_node_catches_up()
     {
         var leader = await LeaderId();

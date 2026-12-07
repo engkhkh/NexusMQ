@@ -149,6 +149,12 @@ await client.Admin.CreateQueueAsync("inbox", new NexusQueueOptions { ForwardTo =
 await client.Admin.CreateSubscriptionAsync("events", "eu",
     [new NexusSubscriptionRule { SqlFilter = "region = 'eu'", SqlAction = "SET priority = 'high'" }]);
 
+// Limits and what happens when full (RabbitMQ's max-length / max-length-bytes / overflow):
+await client.Admin.CreateQueueAsync("orders", new NexusQueueOptions { MaxSizeInMessages = 100_000, MaxSizeInBytes = 1L << 30 }); // refuse when full
+await client.Admin.CreateQueueAsync("prices", new NexusQueueOptions { MaxSizeInMessages = 1_000, Overflow = NexusOverflowPolicy.DropOldest });
+await client.Admin.CreateQueueAsync("jobs", new NexusQueueOptions { MaxSizeInBytes = 512L << 20, Overflow = NexusOverflowPolicy.DeadLetterOldest });
+// RejectNew (default): the send fails with NexusClientException code "QuotaExceeded" (HTTP 429): slow down or retry later.
+
 // Exactly one copy even when a send is retried (timeouts, failover): duplicate detection on the queue.
 // Every NexusMessage gets a MessageId when created; set your own (e.g. the order number) to make re-sent business events idempotent.
 await client.Admin.CreateQueueAsync("payments", new NexusQueueOptions { DuplicateDetectionWindow = TimeSpan.FromMinutes(10) });
@@ -205,6 +211,10 @@ older servers too: a server before 1.12 refuses the binary send once and the cli
   messages in flight, messages delivered and last activity; then the entities whose messages wait with no consumer. Name your apps
   so they are easy to tell apart: `new NexusClientOptions { ClientName = "billing-worker" }` (default: `app@machine`). Monitor
   right needed. Prometheus: `nexusmq_entity_consumers{entity,via="push|pull"}`; alert `NexusMQNoConsumers`; the doctor reports it too.
+- **How full:** stats carry `SizeBytes`, the limits, `Overflow` and `FillRatio` (0–1); `nexusmq stats` shows SIZE and FULL, the
+  dashboard a **Full** column (amber from 80%). Metrics `nexusmq_entity_size_bytes`, `_max_messages`, `_max_bytes`,
+  `_fill_ratio` and `nexusmq_messages_overflowed_total{action="rejected|dropped|deadlettered"}`; alerts `NexusMQEntityNearlyFull`
+  and `NexusMQEntityOverflowing`; the doctor warns from 80%.
 - A monitoring app that should not load the leader: `new NexusClientOptions { StaleReads = true }` and the URL of a follower; stats,
   topology and peek are then answered by that server (locked counts and totals are only on the leader).
 - OpenTelemetry: `builder.Services.AddOpenTelemetry().WithMetrics(m => m.AddMeter("NexusMQ"))` in the app that hosts the broker.

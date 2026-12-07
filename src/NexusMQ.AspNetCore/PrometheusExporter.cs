@@ -56,6 +56,28 @@ public static class PrometheusExporter
                 sb.Append(name).Append("{entity=\"").Append(Escape(s.Path)).Append("\",kind=\"").Append(s.Kind).Append("\"} ")
                   .Line(pick(s).ToString(CultureInfo.InvariantCulture));
         }
+        // Size against limits (the broker's own numbers: a follower's copy does not track bytes).
+        foreach (var (name, help, pick) in new (string, string, Func<EntityStats, double>)[]
+        {
+            ("nexusmq_entity_size_bytes", "Bytes of message bodies held by the entity.", s => s.SizeBytes),
+            ("nexusmq_entity_max_messages", "The entity's message limit (0 = unlimited).", s => s.MaxSizeInMessages),
+            ("nexusmq_entity_max_bytes", "The entity's byte limit (0 = unlimited).", s => s.MaxSizeInBytes),
+            ("nexusmq_entity_fill_ratio", "How full the entity is against its limits, 0 to 1 (0 without limits).", s => s.FillRatio),
+        })
+        {
+            sb.Append("# HELP ").Append(name).Append(' ').Line(help);
+            sb.Append("# TYPE ").Append(name).Line(" gauge");
+            foreach (var s in stats)
+                sb.Append(name).Append("{entity=\"").Append(Escape(s.Path)).Append("\",kind=\"").Append(s.Kind).Append("\"} ")
+                  .Line(pick(s).ToString(CultureInfo.InvariantCulture));
+        }
+        const string overflowed = "nexusmq_messages_overflowed_total";
+        sb.Append("# HELP ").Append(overflowed).Line(" Sends refused (action=\"rejected\") or old messages removed (\"dropped\", \"deadlettered\") because an entity was full.");
+        sb.Append("# TYPE ").Append(overflowed).Line(" counter");
+        foreach (var ((entity, action), value) in broker.Metrics.OverflowTotals.OrderBy(kv => kv.Key.Entity).ThenBy(kv => kv.Key.Action))
+            sb.Append(overflowed).Append("{entity=\"").Append(Escape(entity)).Append("\",action=\"").Append(action).Append("\"} ")
+              .Line(value.ToString(CultureInfo.InvariantCulture));
+
         if (consumers is not null)
         {
             // Every entity, 0 included, so "messages waiting and no consumer" can be an alert.

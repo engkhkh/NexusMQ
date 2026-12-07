@@ -26,6 +26,7 @@ public sealed class BrokerMetrics : IDisposable
         _deadLettered = _meter.CreateCounter<long>("nexusmq.messages.deadlettered", "{message}", "Messages moved to a dead-letter queue");
         _expired = _meter.CreateCounter<long>("nexusmq.messages.expired", "{message}", "Messages whose time-to-live elapsed");
         _lockExpired = _meter.CreateCounter<long>("nexusmq.locks.expired", "{lock}", "Message locks that expired before settlement");
+        _overflowed = _meter.CreateCounter<long>("nexusmq.messages.overflowed", "{message}", "Sends refused or old messages removed because an entity was full");
 
         if (statsSource is not null)
         {
@@ -46,6 +47,19 @@ public sealed class BrokerMetrics : IDisposable
     }
 
     internal void Sent(string entity) => Add(_sent, "sent", entity);
+
+    private readonly Counter<long> _overflowed;
+    private readonly ConcurrentDictionary<(string Entity, string Action), long> _overflow = new();
+
+    /// <summary>A full entity refused a send ("rejected") or removed old messages to make room ("dropped", "deadlettered").</summary>
+    internal void Overflowed(string entity, string action, long n = 1)
+    {
+        _overflowed.Add(n, new KeyValuePair<string, object?>("entity", entity), new KeyValuePair<string, object?>("action", action));
+        _overflow.AddOrUpdate((entity, action), n, (_, v) => v + n);
+    }
+
+    /// <summary>Overflow totals since start: (entity, action) → count.</summary>
+    public IReadOnlyDictionary<(string Entity, string Action), long> OverflowTotals => _overflow;
     internal void Delivered(string entity) => Add(_delivered, "delivered", entity);
     internal void Completed(string entity) => Add(_completed, "completed", entity);
     internal void Abandoned(string entity) => Add(_abandoned, "abandoned", entity);

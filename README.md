@@ -87,6 +87,10 @@ Set `NEXUSMQ_URL` and `NEXUSMQ_KEY` (or pass `--url` / `--key`). Run `nexusmq he
 - **Message browser:** the dashboard's peek/DLQ view lists messages with **view**, **resend** and **delete** buttons.
   From the CLI: `nexusmq resend 'orders/$deadletter' 12` moves one message back to where it failed, `nexusmq resend orders 12 --to archive --copy`
   copies one elsewhere, and `nexusmq delete-message orders 12` removes one.
+- **Limits and back-pressure:** `MaxSizeInMessages` and `MaxSizeInBytes` per queue or subscription, and what happens when full:
+  refuse new sends (`QuotaExceeded`, the default), or drop / dead-letter the oldest waiting messages (`Overflow`). `nexusmq create
+  queue prices --max-bytes 10MB --overflow drop-oldest`; how full each one is in `nexusmq stats`, the dashboard, metrics, alerts
+  and the doctor.
 - **Consumers:** `nexusmq consumers` shows who consumes each queue and subscription (processors over WebSocket, receivers over
   HTTP) with key, app and machine (`NexusClientOptions.ClientName`), prefetch, messages in flight and last activity, and which
   queues have messages waiting with nobody consuming them. Also on the dashboard, in Prometheus (`nexusmq_entity_consumers`), as

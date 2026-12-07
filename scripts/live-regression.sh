@@ -121,6 +121,16 @@ if want cli; then
   check "the group is back in its queue" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 peek cligroups --json | wc -l | grep -qx 3"
   check "an unknown group fails cleanly" bash -c "! dotnet '$CLI_DLL' --url http://localhost:5700 deadletters cligroups delete 0000000000 2>/dev/null"
   check "metrics count dead letters by reason" bash -c "curl -s localhost:5700/api/metrics | grep -q 'nexusmq_messages_deadlettered_by_reason_total{entity=\"cligroups\",reason=\"MaxDeliveryCountExceeded\"} 3'"
+  check "create a queue with a byte limit that drops the oldest" cli "${C[@]}" create queue clicapped --max-bytes 2KB --overflow drop-oldest
+  K1000=$(python3 -c 'print("x"*1000)')
+  for i in 1 2 3; do cli "${C[@]}" send clicapped "$K1000" >/dev/null; done
+  check "the oldest was dropped to make room" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 stats --json | python3 -c 'import json,sys; s=[x for x in json.load(sys.stdin) if x[\"path\"]==\"clicapped\"][0]; assert (s[\"active\"], s[\"sizeBytes\"], s[\"fillRatio\"], s[\"overflow\"])==(2,2000,0.9766,\"DropOldest\"), s'"
+  check "stats shows how full it is" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 stats | grep clicapped | grep -q '98% (drops oldest)'"
+  check "metrics count the dropped message" bash -c "curl -s localhost:5700/api/metrics | grep -q 'nexusmq_messages_overflowed_total{entity=\"clicapped\",action=\"dropped\"} 1'"
+  cli "${C[@]}" create queue clistrict --max-size 1 >/dev/null
+  cli "${C[@]}" send clistrict one >/dev/null
+  check "a full queue refuses with QuotaExceeded" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 send clistrict two 2>&1 | grep -q 'QuotaExceeded'"
+  check "a bad overflow value is a usage error" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 create queue clibad --overflow sometimes; test \$? -eq 2"
   cli "${C[@]}" create queue cliconsumed >/dev/null
   cli "${C[@]}" send cliconsumed waiting >/dev/null
   check "consumers lists a queue waiting with no consumer" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 consumers | grep -A20 'no consumer' | grep -q 'cliconsumed: 1'"

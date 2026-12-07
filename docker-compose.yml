@@ -7,7 +7,7 @@
 services:
   nexusmq:
     build: .
-    image: nexusmq:1.29.1
+    image: nexusmq:1.30.0
     ports:
       - "5680:5680"
     volumes:

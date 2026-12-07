@@ -131,6 +131,7 @@ public sealed class MessageEntity
         foreach (var m in _store.Load(Path))
         {
             _nextSequence = Math.Max(_nextSequence, m.SequenceNumber + 1);
+            Track(m);
             switch (m.State)
             {
                 case MessageState.Scheduled: _scheduled[m.SequenceNumber] = m; break;
@@ -169,6 +170,97 @@ public sealed class MessageEntity
 
     private int CountUnsafe() => _active.Count + _locked.Count + _scheduled.Count + _deferred.Count;
 
+    // Body bytes per stored message, kept in step with the store: every message enters through Persist (or Restore) and
+    // leaves through Unpersist, so the total needs no scan.
+    private readonly Dictionary<long, int> _sizes = new();
+    private long _bytes;
+
+    private void Track(BrokerMessage m)
+    {
+        var size = m.Body?.Length ?? 0;
+        if (_sizes.TryGetValue(m.SequenceNumber, out var old)) _bytes -= old;
+        _sizes[m.SequenceNumber] = size;
+        _bytes += size;
+    }
+
+    private void Persist(BrokerMessage m)
+    {
+        Track(m);
+        _store.Put(Path, m);
+    }
+
+    private void Unpersist(long sequenceNumber)
+    {
+        if (_sizes.Remove(sequenceNumber, out var size)) _bytes -= size;
+        _store.Remove(Path, sequenceNumber);
+    }
+
+    /// <summary>Bytes of message bodies held now.</summary>
+    public long SizeBytes { get { lock (_gate) return _bytes; } }
+
+    private bool FullFor(int incomingBytes) =>
+        (Options.MaxSizeInMessages > 0 && CountUnsafe() >= Options.MaxSizeInMessages)
+        || (Options.MaxSizeInBytes > 0 && _bytes + incomingBytes > Options.MaxSizeInBytes);
+
+    private double FillRatioUnsafe()
+    {
+        double r = 0;
+        if (Options.MaxSizeInMessages > 0) r = Math.Max(r, (double)CountUnsafe() / Options.MaxSizeInMessages);
+        if (Options.MaxSizeInBytes > 0) r = Math.Max(r, (double)_bytes / Options.MaxSizeInBytes);
+        return Math.Round(r, 4);
+    }
+
+    /// <summary>
+    /// Make room for a message of <paramref name="incomingBytes"/> as <see cref="QueueOptions.Overflow"/> says, or refuse it.
+    /// Evicted messages are returned (removed from this entity already); the caller dead-letters them after the lock.
+    /// </summary>
+    private List<BrokerMessage>? MakeRoomUnsafe(int incomingBytes)
+    {
+        if (!FullFor(incomingBytes)) return null;
+        string Limits() => string.Join(", ", new[]
+        {
+            Options.MaxSizeInMessages > 0 ? $"{CountUnsafe()}/{Options.MaxSizeInMessages} messages" : null,
+            Options.MaxSizeInBytes > 0 ? $"{_bytes}/{Options.MaxSizeInBytes} bytes" : null
+        }.Where(x => x is not null));
+        if (Options.MaxSizeInBytes > 0 && incomingBytes > Options.MaxSizeInBytes)
+        {
+            _metrics.Overflowed(Path, "rejected");
+            throw new NexusException(NexusErrorCode.QuotaExceeded,
+                $"The message ({incomingBytes} bytes) is larger than '{Path}' may hold ({Options.MaxSizeInBytes} bytes).");
+        }
+        if (Options.Overflow == OverflowPolicy.RejectNew)
+        {
+            _metrics.Overflowed(Path, "rejected");
+            throw new NexusException(NexusErrorCode.QuotaExceeded, $"Entity '{Path}' is full ({Limits()}).");
+        }
+        // Oldest waiting first; locked, scheduled and deferred messages are never evicted. Work out what has to go before
+        // touching anything, so a send that cannot fit changes nothing.
+        var evicted = new List<BrokerMessage>();
+        int count = CountUnsafe();
+        long bytes = _bytes;
+        bool Full() => (Options.MaxSizeInMessages > 0 && count >= Options.MaxSizeInMessages)
+                       || (Options.MaxSizeInBytes > 0 && bytes + incomingBytes > Options.MaxSizeInBytes);
+        foreach (var m in _active.Values.OrderBy(m => m.SequenceNumber))
+        {
+            if (!Full()) break;
+            evicted.Add(m);
+            count--;
+            bytes -= m.Body?.Length ?? 0;
+        }
+        if (Full())
+        {
+            _metrics.Overflowed(Path, "rejected");
+            throw new NexusException(NexusErrorCode.QuotaExceeded, $"Entity '{Path}' is full ({Limits()}) and has no waiting messages to make room.");
+        }
+        foreach (var m in evicted)
+        {
+            _active.Remove(m.SequenceNumber);
+            Unpersist(m.SequenceNumber);
+        }
+        _metrics.Overflowed(Path, Options.Overflow == OverflowPolicy.DropOldest ? "dropped" : "deadlettered", evicted.Count);
+        return evicted;
+    }
+
     // ---------------------------------------------------------------- send
 
     /// <summary>Enqueue a message. Returns its sequence number, or null when dropped as a duplicate.</summary>
@@ -199,6 +291,35 @@ public sealed class MessageEntity
         if (Options.RequiresSession && !IsDeadLetterQueue && string.IsNullOrEmpty(m.SessionId))
             throw new NexusException(NexusErrorCode.BadRequest, $"Entity '{Path}' requires sessions: set SessionId on every message.");
 
+        List<BrokerMessage>? evicted = null;
+        try
+        {
+            return EnqueueLocked(m, now, ref evicted);
+        }
+        finally
+        {
+            // Outside the lock: dead-lettering may forward to another entity (which could forward back here).
+            if (evicted is { Count: > 0 } && Options.Overflow == OverflowPolicy.DeadLetterOldest)
+            {
+                // Forwarded dead letters can land in another full entity that evicts in turn (even back here). Only the
+                // first eviction follows ForwardDeadLetteredMessagesTo; evictions it causes stay in their own dead-letter
+                // queue, so a chain of full entities cannot ping-pong forever.
+                var forward = _overflowDepth == 0;
+                _overflowDepth++;
+                try
+                {
+                    foreach (var e in evicted)
+                        MoveToDeadLetter(e, "MaxSizeExceeded", $"Removed to make room: '{Path}' was full.", now, forward);
+                }
+                finally { _overflowDepth--; }
+            }
+        }
+    }
+
+    [ThreadStatic] private static int _overflowDepth;
+
+    private long? EnqueueLocked(BrokerMessage m, DateTimeOffset now, ref List<BrokerMessage>? evicted)
+    {
         lock (_gate)
         {
             if (Options.DuplicateDetectionWindow is { } window)
@@ -208,8 +329,7 @@ public sealed class MessageEntity
                 _seenMessageIds[m.MessageId] = now;
             }
 
-            if (Options.MaxSizeInMessages > 0 && CountUnsafe() >= Options.MaxSizeInMessages)
-                throw new NexusException(NexusErrorCode.QuotaExceeded, $"Entity '{Path}' is full ({Options.MaxSizeInMessages} messages).");
+            evicted = MakeRoomUnsafe(m.Body?.Length ?? 0);
 
             m.SequenceNumber = _nextSequence++;
             m.EnqueuedTimeUtc = now;
@@ -230,7 +350,7 @@ public sealed class MessageEntity
                 _active[m.SequenceNumber] = m;
             }
 
-            _store.Put(Path, m);
+            Persist(m);
             _totalEnqueued++;
             _metrics.Sent(Path);
             if (m.State == MessageState.Active) Signal();
@@ -243,7 +363,7 @@ public sealed class MessageEntity
         lock (_gate)
         {
             if (!_scheduled.Remove(sequenceNumber)) return false;
-            _store.Remove(Path, sequenceNumber);
+            Unpersist(sequenceNumber);
             return true;
         }
     }
@@ -305,7 +425,7 @@ public sealed class MessageEntity
 
         if (m.ExpiresAtUtc is { } exp && exp <= now)
         {
-            _store.Remove(Path, m.SequenceNumber);
+            Unpersist(m.SequenceNumber);
             _metrics.Expired(Path);
             if (Options.DeadLetterOnExpiration && DeadLetterQueue is not null) toDeadLetter.Add(m);
             return;
@@ -315,7 +435,7 @@ public sealed class MessageEntity
         _metrics.Delivered(Path);
         if (mode == ReceiveMode.ReceiveAndDelete)
         {
-            _store.Remove(Path, m.SequenceNumber);
+            Unpersist(m.SequenceNumber);
             _totalCompleted++;
             _metrics.Completed(Path);
             result.Add(new ReceivedMessage { Message = m.Clone() });
@@ -510,7 +630,7 @@ public sealed class MessageEntity
         lock (_gate)
         {
             var entry = TakeLock(lockToken, _time.GetUtcNow());
-            _store.Remove(Path, entry.Message.SequenceNumber);
+            Unpersist(entry.Message.SequenceNumber);
             _totalCompleted++;
             _metrics.Completed(Path);
         }
@@ -540,7 +660,7 @@ public sealed class MessageEntity
             m = TakeLock(lockToken, now).Message;
             if (propertiesToModify is not null)
                 foreach (var (k, v) in propertiesToModify) m.ApplicationProperties[k] = v;
-            _store.Remove(Path, m.SequenceNumber);
+            Unpersist(m.SequenceNumber);
         }
         if (DeadLetterQueue is null)
             throw new NexusException(NexusErrorCode.BadRequest, "Messages in a dead-letter queue cannot be dead-lettered again.");
@@ -555,7 +675,7 @@ public sealed class MessageEntity
             var m = TakeLock(lockToken, _time.GetUtcNow()).Message;
             m.State = MessageState.Deferred;
             _deferred[m.SequenceNumber] = m;
-            _store.Put(Path, m);
+            Persist(m);
             return m.SequenceNumber;
         }
     }
@@ -577,7 +697,7 @@ public sealed class MessageEntity
     {
         if (DeadLetterQueue is not null && m.DeliveryCount >= Options.MaxDeliveryCount)
         {
-            lock (_gate) _store.Remove(Path, m.SequenceNumber);
+            lock (_gate) Unpersist(m.SequenceNumber);
             MoveToDeadLetter(m, "MaxDeliveryCountExceeded",
                 $"Message could not be consumed after {Options.MaxDeliveryCount} delivery attempts.", now);
             return;
@@ -587,12 +707,12 @@ public sealed class MessageEntity
         {
             m.State = MessageState.Active;
             _active[m.SequenceNumber] = m;
-            _store.Put(Path, m);
+            Persist(m);
             Signal();
         }
     }
 
-    private void MoveToDeadLetter(BrokerMessage m, string reason, string? description, DateTimeOffset now)
+    private void MoveToDeadLetter(BrokerMessage m, string reason, string? description, DateTimeOffset now, bool allowForward = true)
     {
         if (DeadLetterQueue is null) return;
         var copy = m.Clone();
@@ -601,7 +721,7 @@ public sealed class MessageEntity
         copy.DeadLetterSource = Path;
         copy.ScheduledEnqueueTimeUtc = null;
         _metrics.DeadLettered(Path, reason);
-        if (Options.ForwardDeadLetteredMessagesTo is { Length: > 0 } target && DeadLetterForwarder is not null)
+        if (allowForward && Options.ForwardDeadLetteredMessagesTo is { Length: > 0 } target && DeadLetterForwarder is not null)
         {
             copy.ExpiresAtUtc = null;
             copy.TimeToLive = null;
@@ -641,13 +761,13 @@ public sealed class MessageEntity
                 _scheduled.Remove(m.SequenceNumber);
                 m.State = MessageState.Active;
                 _active[m.SequenceNumber] = m;
-                _store.Put(Path, m);
+                Persist(m);
             }
 
             foreach (var m in _active.Values.Where(m => m.ExpiresAtUtc is { } e && e <= now).ToList())
             {
                 _active.Remove(m.SequenceNumber);
-                _store.Remove(Path, m.SequenceNumber);
+                Unpersist(m.SequenceNumber);
                 expired.Add(m);
                 _metrics.Expired(Path);
             }
@@ -722,7 +842,7 @@ public sealed class MessageEntity
                 throw new NexusException(NexusErrorCode.BadRequest,
                     $"Message {sequenceNumber} in '{Path}' is locked by a receiver; wait for it to be settled or for the lock to expire.");
             if (!_active.Remove(sequenceNumber) && !_scheduled.Remove(sequenceNumber) && !_deferred.Remove(sequenceNumber)) return false;
-            _store.Remove(Path, sequenceNumber);
+            Unpersist(sequenceNumber);
             return true;
         }
     }
@@ -776,7 +896,7 @@ public sealed class MessageEntity
                 }
                 if (Options.DuplicateDetectionWindow is not null && !string.IsNullOrEmpty(m.MessageId))
                     _seenMessageIds[m.MessageId] = m.EnqueuedTimeUtc;
-                _store.Put(Path, m);
+                Persist(m);
                 count++;
             }
             if (count > 0) Signal();
@@ -809,7 +929,7 @@ public sealed class MessageEntity
         lock (_gate)
         {
             var count = CountUnsafe();
-            foreach (var m in SnapshotUnsafe()) _store.Remove(Path, m.SequenceNumber);
+            foreach (var m in SnapshotUnsafe()) Unpersist(m.SequenceNumber);
             _active.Clear();
             _locked.Clear();
             _scheduled.Clear();
@@ -833,7 +953,12 @@ public sealed class MessageEntity
                 DeadLetter = DeadLetterQueue?.GetStats().Active ?? 0,
                 LockedSessions = _sessionLocks.Count,
                 TotalEnqueued = _totalEnqueued,
-                TotalCompleted = _totalCompleted
+                TotalCompleted = _totalCompleted,
+                SizeBytes = _bytes,
+                MaxSizeInMessages = Options.MaxSizeInMessages,
+                MaxSizeInBytes = Options.MaxSizeInBytes,
+                Overflow = Options.Overflow.ToString(),
+                FillRatio = FillRatioUnsafe()
             };
         }
     }
@@ -844,6 +969,8 @@ public sealed class MessageEntity
         {
             _store.DeleteEntity(Path);
             _store.DeleteEntity(StatePath);
+            _sizes.Clear();
+            _bytes = 0;
             Signal();
         }
         DeadLetterQueue?.DeleteStorage();

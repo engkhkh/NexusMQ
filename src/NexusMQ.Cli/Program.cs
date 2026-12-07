@@ -36,8 +36,9 @@ try
         {
             var stats = await admin.GetStatsAsync(cts.Token);
             if (json) { Out.Json(stats, jsonOut); break; }
-            Out.Table(["ENTITY", "KIND", "ACTIVE", "LOCKED", "SCHEDULED", "DEFERRED", "DLQ", "SESSIONS", "ENQUEUED", "COMPLETED"],
-                stats.Select(s => new[] { s.Path, s.Kind, $"{s.Active}", $"{s.Locked}", $"{s.Scheduled}", $"{s.Deferred}", $"{s.DeadLetter}", $"{s.LockedSessions}", $"{s.TotalEnqueued}", $"{s.TotalCompleted}" }));
+            Out.Table(["ENTITY", "KIND", "ACTIVE", "LOCKED", "SCHEDULED", "DEFERRED", "DLQ", "SESSIONS", "ENQUEUED", "COMPLETED", "SIZE", "FULL"],
+                stats.Select(s => new[] { s.Path, s.Kind, $"{s.Active}", $"{s.Locked}", $"{s.Scheduled}", $"{s.Deferred}", $"{s.DeadLetter}", $"{s.LockedSessions}", $"{s.TotalEnqueued}", $"{s.TotalCompleted}",
+                    Out.Bytes(s.SizeBytes), s.MaxSizeInMessages > 0 || s.MaxSizeInBytes > 0 ? Math.Round(s.FillRatio * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%" + (s.Overflow == "RejectNew" ? "" : $" ({Out.OverflowShort(s.Overflow)})") : "-" }));
             if (a.Has("stale"))
                 Console.WriteLine("(--stale: a follower or standby answers from its own copy; LOCKED, SESSIONS, ENQUEUED and COMPLETED are known only to the leader and show 0)");
             break;
@@ -545,17 +546,36 @@ void PrintSecret(NexusKeySecret r)
 
 static NexusQueueOptions? QueueOptions(Args a)
 {
-    if (!new[] { "session", "max-delivery", "lock", "ttl", "dedup", "max-size", "forward-to", "forward-dlq-to", "max-priority" }.Any(o => a.Has(o) || a.Opt(o) is not null)) return null;
+    if (!new[] { "session", "max-delivery", "lock", "ttl", "dedup", "max-size", "max-bytes", "overflow", "forward-to", "forward-dlq-to", "max-priority" }.Any(o => a.Has(o) || a.Opt(o) is not null)) return null;
     var o = new NexusQueueOptions { RequiresSession = a.Has("session") };
     if (a.Opt("max-delivery") is { } md) o.MaxDeliveryCount = int.Parse(md);
     if (a.Opt("lock") is { } l) o.LockDuration = TimeSpan.FromSeconds(double.Parse(l));
     if (a.Opt("ttl") is { } t) o.DefaultTimeToLive = TimeSpan.FromSeconds(double.Parse(t));
     if (a.Opt("dedup") is { } d) o.DuplicateDetectionWindow = TimeSpan.FromSeconds(double.Parse(d));
     if (a.Opt("max-size") is { } ms) o.MaxSizeInMessages = int.Parse(ms);
+    if (a.Opt("max-bytes") is { } mb) o.MaxSizeInBytes = ParseBytes(mb);
+    if (a.Opt("overflow") is { } of)
+        o.Overflow = of.ToLowerInvariant().Replace("-", "") switch
+        {
+            "reject" or "rejectnew" => NexusOverflowPolicy.RejectNew,
+            "drop" or "dropoldest" or "drophead" => NexusOverflowPolicy.DropOldest,
+            "deadletter" or "deadletteroldest" or "rejectpublishdlx" => NexusOverflowPolicy.DeadLetterOldest,
+            _ => throw new CliException("--overflow is reject, drop-oldest or dead-letter-oldest")
+        };
     if (a.Opt("max-priority") is { } mp) o.MaxPriority = int.Parse(mp);
     o.ForwardTo = a.Opt("forward-to");
     o.ForwardDeadLetteredMessagesTo = a.Opt("forward-dlq-to");
     return o;
+}
+
+// 1048576, 512KB, 10MB, 2GB (1024-based)
+static long ParseBytes(string s)
+{
+    s = s.Trim().ToUpperInvariant().TrimEnd('B');
+    long unit = s.EndsWith('K') ? 1L << 10 : s.EndsWith('M') ? 1L << 20 : s.EndsWith('G') ? 1L << 30 : 1;
+    if (unit > 1) s = s[..^1];
+    return double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) && v >= 0
+        ? (long)(v * unit) : throw new CliException("--max-bytes is a size like 1048576, 512KB, 10MB or 2GB");
 }
 
 static bool LooksLikeJson(byte[] b)

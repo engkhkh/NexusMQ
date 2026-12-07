@@ -123,8 +123,15 @@ public sealed class QueueOptions
     public bool DeadLetterOnExpiration { get; set; } = true;
     /// <summary>When set, a message whose MessageId was seen within this window is silently dropped.</summary>
     public TimeSpan? DuplicateDetectionWindow { get; set; }
-    /// <summary>0 = unlimited.</summary>
+    /// <summary>Most messages the entity holds (active, locked, scheduled and deferred). 0 = unlimited.</summary>
     public int MaxSizeInMessages { get; set; }
+    /// <summary>
+    /// Most bytes of message bodies the entity holds (like RabbitMQ's <c>x-max-length-bytes</c>). 0 = unlimited.
+    /// A message bigger than this on its own is always refused.
+    /// </summary>
+    public long MaxSizeInBytes { get; set; }
+    /// <summary>What happens to a send when the entity is full (<see cref="MaxSizeInMessages"/> or <see cref="MaxSizeInBytes"/>).</summary>
+    public OverflowPolicy Overflow { get; set; } = OverflowPolicy.RejectNew;
     /// <summary>
     /// Every message must carry a SessionId; receivers lock a whole session and get its messages in order
     /// (Azure Service Bus sessions — FIFO per customer/order/device).
@@ -140,6 +147,17 @@ public sealed class QueueOptions
     /// Within a session messages stay in order; the priority picks which session is handed out next.
     /// </summary>
     public int MaxPriority { get; set; }
+}
+
+/// <summary>What a full entity does with a new message (RabbitMQ's <c>x-overflow</c>).</summary>
+public enum OverflowPolicy
+{
+    /// <summary>Refuse the send (HTTP 429 "QuotaExceeded"): the sender slows down or retries. Nothing already stored is lost.</summary>
+    RejectNew,
+    /// <summary>Make room by deleting the oldest waiting (active) messages. For data where only the latest matters.</summary>
+    DropOldest,
+    /// <summary>Make room by moving the oldest waiting messages to the dead-letter queue (reason "MaxSizeExceeded").</summary>
+    DeadLetterOldest
 }
 
 /// <summary>A session lock held by one receiver.</summary>
@@ -227,6 +245,13 @@ public sealed class EntityStats
     public int LockedSessions { get; init; }
     public long TotalEnqueued { get; init; }
     public long TotalCompleted { get; init; }
+    /// <summary>Bytes of message bodies held (active, locked, scheduled, deferred). Leader / primary only (0 in a follower's copy).</summary>
+    public long SizeBytes { get; init; }
+    public int MaxSizeInMessages { get; init; }
+    public long MaxSizeInBytes { get; init; }
+    public string Overflow { get; init; } = nameof(OverflowPolicy.RejectNew);
+    /// <summary>How full the entity is against its limits: the larger of messages/max and bytes/max; 0 without limits.</summary>
+    public double FillRatio { get; init; }
 }
 
 public sealed class BrokerOptions

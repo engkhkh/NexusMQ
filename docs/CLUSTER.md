@@ -239,6 +239,8 @@ home page, and Jaeger (http://localhost:16686) for traces of traced sends (see "
 | NexusMQFrequentElections | more than 3 elections in 15 minutes (hand-overs not counted) |
 | NexusMQDeadLetters | messages were dead-lettered in an entity in the last 10 minutes |
 | NexusMQNoConsumers | an entity has had messages waiting and no consumer for 10 minutes |
+| NexusMQEntityNearlyFull | an entity has been at 80% or more of its message or byte limit for 5 minutes |
+| NexusMQEntityOverflowing | a full entity refused sends or removed old messages in the last 10 minutes |
 | NexusMQBackupTooOld | scheduled backups are on, but the newest one is over two intervals old (10 minutes) |
 
 ### Getting alerts to people (Alertmanager)

@@ -90,6 +90,17 @@ public sealed class NexusReceivedMessage
     public override string ToString() => $"#{SequenceNumber} {Subject} ({MessageId})";
 }
 
+/// <summary>What a full queue or subscription does with a new message (RabbitMQ's <c>x-overflow</c>).</summary>
+public enum NexusOverflowPolicy
+{
+    /// <summary>Refuse the send: <see cref="NexusClientException"/> with code "QuotaExceeded" (HTTP 429). Nothing stored is lost.</summary>
+    RejectNew,
+    /// <summary>Delete the oldest waiting messages to make room (only the latest data matters).</summary>
+    DropOldest,
+    /// <summary>Move the oldest waiting messages to the dead-letter queue (reason "MaxSizeExceeded") to make room.</summary>
+    DeadLetterOldest
+}
+
 public sealed class NexusQueueOptions
 {
     public TimeSpan LockDuration { get; set; } = TimeSpan.FromSeconds(30);
@@ -97,7 +108,12 @@ public sealed class NexusQueueOptions
     public TimeSpan? DefaultTimeToLive { get; set; }
     public bool DeadLetterOnExpiration { get; set; } = true;
     public TimeSpan? DuplicateDetectionWindow { get; set; }
+    /// <summary>Most messages it holds (0 = unlimited).</summary>
     public int MaxSizeInMessages { get; set; }
+    /// <summary>Most bytes of message bodies it holds (0 = unlimited), like RabbitMQ's <c>x-max-length-bytes</c>.</summary>
+    public long MaxSizeInBytes { get; set; }
+    /// <summary>When full: refuse new sends (default), or make room by dropping or dead-lettering the oldest waiting messages.</summary>
+    public NexusOverflowPolicy Overflow { get; set; } = NexusOverflowPolicy.RejectNew;
     /// <summary>Every message needs a SessionId; consumers lock a session and get its messages in order.</summary>
     public bool RequiresSession { get; set; }
     /// <summary>Auto-forward every arriving message to this queue, topic or "exchanges/name".</summary>
@@ -147,6 +163,13 @@ public sealed class NexusEntityStats
     public int LockedSessions { get; init; }
     public long TotalEnqueued { get; init; }
     public long TotalCompleted { get; init; }
+    /// <summary>Bytes of message bodies held (0 in a follower's copy and before 1.30).</summary>
+    public long SizeBytes { get; init; }
+    public int MaxSizeInMessages { get; init; }
+    public long MaxSizeInBytes { get; init; }
+    public string Overflow { get; init; } = "RejectNew";
+    /// <summary>How full it is against its limits (0–1; the larger of messages and bytes); 0 without limits.</summary>
+    public double FillRatio { get; init; }
 
     public override string ToString() =>
         $"{Path,-40} active={Active} locked={Locked} scheduled={Scheduled} deferred={Deferred} dlq={DeadLetter}";

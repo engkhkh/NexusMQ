@@ -414,7 +414,7 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
 - `docker-compose.cluster.yml` gains Prometheus (`prometheus-cluster.yml`: all servers, Monitor key, `stale=true`, alert rules) and
   Grafana (new "NexusMQ cluster" dashboard as home). The single-server dashboard's gauges now select `copy!="true"`, so it is
   right in a cluster too (it would have counted each queue three times).
-- Eight alerts (now ten) with `promtool` unit tests for each (firing and not firing).
+- Eight alerts (now twelve) with `promtool` unit tests for each (firing and not firing).
 - Found while checking against real servers: without `stale=true` Prometheus gets 503 from followers and marks them down.
 - No Docker or Prometheus in the build sandbox (release downloads and the Go module mirror are blocked), so locally the real
   servers' `/api/metrics` were parsed with the official Prometheus Python parser and every metric the dashboards and alerts use was
@@ -598,6 +598,34 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
 - The test project no longer prints ~370 xUnit1051 warnings per build (`NoWarn`: the tests bound their own waits); the two
   xUnit1031 tests (blocking `.Result` / `Task.WaitAll`) now await. 332 tests.
 
+## Queue limits and back-pressure (Phase 32, 1.30)
+- `QueueOptions.MaxSizeInBytes` (message bodies, like RabbitMQ's `x-max-length-bytes`) next to `MaxSizeInMessages`, and
+  `Overflow` (`RejectNew` default; `DropOldest`, RabbitMQ's `drop-head`; `DeadLetterOldest`, reason `MaxSizeExceeded`). Queues
+  and subscriptions; validated (no negatives, known policy).
+- Sizes are tracked, not scanned: every message enters an entity through `Persist` (or `Restore` at start / on a new leader) and
+  leaves through `Unpersist`, which keep a per-sequence size map and a total (`MessageEntity.SizeBytes`). Locked, scheduled and
+  deferred messages count.
+- Making room: oldest waiting (active) messages by sequence number; locked, scheduled and deferred ones are never evicted. What has
+  to go is worked out first, so a send that cannot fit (only locked messages left, or a message bigger than the whole byte limit)
+  changes nothing and is refused. Evictions go through the store, so in a cluster they are committed and replicated with the send.
+- Dead-lettering evicted messages happens after the entity's lock; only the first eviction follows `ForwardDeadLetteredMessagesTo`,
+  evictions it causes elsewhere stay in their own dead-letter queue (found by a test: two full entities forwarding dead letters to
+  each other overflowed the stack).
+- Lowering a limit below the current content evicts (or refuses) on the next send, not at once.
+- Stats: `SizeBytes`, `MaxSizeInMessages`, `MaxSizeInBytes`, `Overflow`, `FillRatio` (the larger of messages and bytes against
+  their limits). Followers' copies report 0 for sizes. Metrics `nexusmq_entity_size_bytes`, `_max_messages`, `_max_bytes`,
+  `_fill_ratio` (leader / single server), `nexusmq_messages_overflowed_total{entity,action}` and the OTel counter
+  `nexusmq.messages.overflowed`. Alerts `NexusMQEntityNearlyFull` (≥ 80% for 5 minutes) and `NexusMQEntityOverflowing`
+  (any in 10 minutes), with promtool tests and runbook sections.
+- Doctor: warning from 80%, error when full, saying what the policy will do; percentages and numbers culture-independent.
+- Client `NexusQueueOptions.MaxSizeInBytes` / `Overflow` (`NexusOverflowPolicy`), `NexusEntityStats` size fields; CLI
+  `--max-bytes 10MB --overflow reject|drop-oldest|dead-letter-oldest`, `stats` columns SIZE and FULL; dashboard **Full** column.
+- Tests: size through every way in and out (complete, defer, abandon to dead letter, dead-letter, cancel schedule, resend, purge),
+  byte limit refusal, drop-oldest by count and by bytes, locked never evicted, dead-letter-oldest with reason and groups, the
+  forwarding ping-pong, restart, validation, subscriptions, metrics (sabotage: not counting restored bytes, evicting locked ones);
+  over HTTP (429, fill, policies, doctor warning and error, 400); a cluster whose new leader counts the bytes and whose drop
+  survives another leader change; CLI regression. 344 tests.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -646,7 +674,9 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   delete a whole group (with a dry run and `upTo`); dead letters by reason in the metrics.
 - **Phase 31 (done)**: consumer insight: who consumes each entity (push and recent pulls) with key, client name, prefetch, in
   flight and last activity, in the API, CLI, dashboard, metrics and doctor; alert `NexusMQNoConsumers`.
-- **Phase 32 (next)**: queue limits and back-pressure: per-entity size limits in bytes as well as messages, an overflow policy
-  (reject new, or drop/dead-letter the oldest, like RabbitMQ's `x-overflow`), the fill level in stats, metrics, dashboard and
-  doctor, and an alert before a queue is full.
+- **Phase 32 (done)**: queue limits and back-pressure: byte limits, overflow policies (reject, drop oldest, dead-letter oldest),
+  fill level in stats, CLI, dashboard, metrics and doctor, two alerts.
+- **Phase 33 (next)**: retries with back-off: an entity-level retry delay (fixed or exponential, with a cap) so an abandoned or
+  failed message waits before it is delivered again instead of coming straight back, `Abandon` with a delay, and processor
+  options for it; visible in peek, stats and the dashboard.
 - **Later**: a published benchmark on proper hardware.

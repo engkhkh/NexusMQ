@@ -98,6 +98,10 @@ public sealed partial class Broker : IDisposable
     private void ValidateForwardingUnsafe(string selfPath, QueueOptions? options)
     {
         if (options is null) return;
+        if (options.MaxSizeInMessages < 0 || options.MaxSizeInBytes < 0)
+            throw new NexusException(NexusErrorCode.BadRequest, "MaxSizeInMessages and MaxSizeInBytes must be 0 (unlimited) or more.");
+        if (!Enum.IsDefined(options.Overflow))
+            throw new NexusException(NexusErrorCode.BadRequest, "Overflow must be RejectNew, DropOldest or DeadLetterOldest.");
         if (options.MaxPriority is < 0 or > 255)
             throw new NexusException(NexusErrorCode.BadRequest, "MaxPriority must be between 0 (off) and 255; 10 or fewer is usually enough.");
         foreach (var target in new[] { options.ForwardTo, options.ForwardDeadLetteredMessagesTo })

@@ -103,6 +103,16 @@ internal static class Out
         Console.WriteLine($"Resend a group to where it failed: nexusmq deadletters {entity} resend <group> [--dry-run]");
     }
 
+    public static string Bytes(long b) => b switch
+    {
+        < 1024 => $"{b} B",
+        < 1 << 20 => $"{b / 1024.0:0.#} KB",
+        < 1 << 30 => $"{b / 1048576.0:0.#} MB",
+        _ => $"{b / 1073741824.0:0.##} GB"
+    };
+
+    public static string OverflowShort(string policy) => policy switch { "DropOldest" => "drops oldest", "DeadLetterOldest" => "dead-letters oldest", _ => policy };
+
     private static string Cut(string s, int n) => s.Length <= n ? s : s[..(n - 1)] + "…";
 
     private static string Ago(DateTimeOffset t)
@@ -210,7 +220,8 @@ internal static class Help
         Topology:
           nexusmq stats | topology | metrics
           nexusmq create queue <name> [--session] [--max-delivery n] [--lock s] [--ttl s] [--dedup s]
-                                      [--max-size n] [--forward-to x] [--forward-dlq-to x] [--max-priority n]
+                                      [--max-size n] [--max-bytes 10MB] [--overflow reject|drop-oldest|dead-letter-oldest]
+                                      [--forward-to x] [--forward-dlq-to x] [--max-priority n]
           nexusmq create topic <name> [--dedup seconds]
           nexusmq create subscription <topic> <name> [--sql "region = 'eu'"] [--action "SET p = 'x'"] [--subject "order.#"]
           nexusmq create exchange <name> <direct | fanout | topic | headers>

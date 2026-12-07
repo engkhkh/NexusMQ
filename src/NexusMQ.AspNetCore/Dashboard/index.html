@@ -66,7 +66,7 @@
       <h2>Entities</h2>
       <div id="staleNote" class="muted" style="display:none;margin:0 0 8px"></div>
       <table>
-        <thead><tr><th>Path</th><th>Kind</th><th class="num">Active</th><th class="num">Locked</th><th class="num">Scheduled</th><th class="num">Deferred</th><th class="num">Dead-letter</th><th class="num">Sessions</th><th class="num" title="Consumers: push subscriptions + recent HTTP receivers">Consumers</th><th class="num">In/s</th><th class="num">Out/s</th><th class="num">Enqueued</th><th></th></tr></thead>
+        <thead><tr><th>Path</th><th>Kind</th><th class="num">Active</th><th class="num">Locked</th><th class="num">Scheduled</th><th class="num">Deferred</th><th class="num">Dead-letter</th><th class="num">Sessions</th><th class="num" title="Consumers: push subscriptions + recent HTTP receivers">Consumers</th><th class="num" title="How full against its message / byte limit">Full</th><th class="num">In/s</th><th class="num">Out/s</th><th class="num">Enqueued</th><th></th></tr></thead>
         <tbody id="stats"></tbody>
       </table>
     </section>
@@ -173,6 +173,17 @@ function computeRates(stats) {
 }
 function rate(s, k) { const r = rates[s.path]; return r ? (r[k] >= 10 ? Math.round(r[k]) : r[k].toFixed(1)) : '–'; }
 // On a follower or standby (serving = false) the tables are read from that server's own copy (?stale=true).
+function bytes(b) { return b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : b < 1073741824 ? `${(b / 1048576).toFixed(1)} MB` : `${(b / 1073741824).toFixed(2)} GB`; }
+// Fill level against MaxSizeInMessages / MaxSizeInBytes: amber from 80%, red when full; "–" without limits.
+function fullCell(s) {
+  const size = `size ${bytes(s.sizeBytes || 0)}`;
+  if (!s.maxSizeInMessages && !s.maxSizeInBytes) return `<span title="${size}, no limit">–</span>`;
+  const pct = Math.round((s.fillRatio || 0) * 100);
+  const limits = [s.maxSizeInMessages ? `${s.maxSizeInMessages} messages` : null, s.maxSizeInBytes ? bytes(s.maxSizeInBytes) : null].filter(x => x).join(' / ');
+  const when = { DropOldest: 'drops the oldest', DeadLetterOldest: 'dead-letters the oldest' }[s.overflow] || 'refuses new sends';
+  const color = pct >= 100 ? 'var(--bad, #d33)' : pct >= 80 ? 'var(--warn, #d90)' : 'inherit';
+  return `<span style="color:${color}" title="${size} of ${limits}; when full it ${when}">${pct}%</span>`;
+}
 // Consumers (leader / primary only; a key without broker-wide Monitor gets 403 and the column shows "–").
 async function loadConsumers() {
   let r;
@@ -200,10 +211,10 @@ async function refresh() {
     const dash = '<span class="muted" title="Known only to the leader">—</span>';
     $('stats').innerHTML = stats.map(s => `<tr><td>${s.path}</td><td><span class="tag">${s.kind}</span></td>
       <td class="num">${s.active}</td><td class="num">${stale ? dash : s.locked}</td><td class="num">${s.scheduled}</td><td class="num">${s.deferred}</td>
-      <td class="num ${s.deadLetter ? 'dl' : ''}">${s.deadLetter}</td><td class="num">${stale ? dash : s.lockedSessions}</td><td class="num">${consCell(s)}</td><td class="num">${stale ? dash : rate(s, 'in')}</td><td class="num">${stale ? dash : rate(s, 'out')}</td><td class="num">${stale ? dash : s.totalEnqueued}</td>
+      <td class="num ${s.deadLetter ? 'dl' : ''}">${s.deadLetter}</td><td class="num">${stale ? dash : s.lockedSessions}</td><td class="num">${consCell(s)}</td><td class="num">${stale ? dash : fullCell(s)}</td><td class="num">${stale ? dash : rate(s, 'in')}</td><td class="num">${stale ? dash : rate(s, 'out')}</td><td class="num">${stale ? dash : s.totalEnqueued}</td>
       <td><button class="ghost" onclick="peek('${s.path}')">peek</button> <button class="ghost" onclick="peek('${s.path}/$deadletter')">DLQ</button>
       ${stale ? '' : `<button class="ghost" onclick="resubmit('${s.path}')">resubmit DLQ</button> <button class="ghost" onclick="purge('${s.path}')">purge</button>`}</td></tr>`).join('')
-      || '<tr><td colspan="13" style="color:var(--muted)">No queues or subscriptions yet.</td></tr>';
+      || '<tr><td colspan="14" style="color:var(--muted)">No queues or subscriptions yet.</td></tr>';
     $('exchanges').innerHTML = topo.exchanges.map(e => `<tr><td>${e.name}</td><td><span class="tag">${e.type}</span></td><td>${
       topo.bindings.filter(b => b.exchange.toLowerCase() === e.name.toLowerCase()).map(b => `${b.routingKey || '∅'} → ${b.destination}`).join('<br>') || '—'}</td></tr>`).join('')
       || '<tr><td colspan="3" style="color:var(--muted)">No exchanges yet.</td></tr>';

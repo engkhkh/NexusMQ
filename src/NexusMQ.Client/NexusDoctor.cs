@@ -246,8 +246,35 @@ public static class NexusDoctor
             f.Add(new(DoctorSeverity.Info, "dead letters", $"{e.Path}/$deadletter holds {e.DeadLetter} message(s)",
                 $"Look at them (nexusmq peek '{e.Path}/$deadletter'), fix the cause, then nexusmq resubmit {e.Path}.", Rb("nexusmqdeadletters")));
 
+        // Entities near their limits (only the broker's own numbers carry sizes)
+        foreach (var e in stats?.Where(e => e.FillRatio >= NearlyFull) ?? [])
+        {
+            var full = e.FillRatio >= 1;
+            var then = e.Overflow switch
+            {
+                "DropOldest" => "its oldest waiting messages are deleted to make room",
+                "DeadLetterOldest" => "its oldest waiting messages are moved to the dead-letter queue to make room",
+                _ => "new sends are refused (QuotaExceeded)"
+            };
+            f.Add(new(full ? DoctorSeverity.Error : DoctorSeverity.Warning, "capacity",
+                $"{e.Path} is {Percent(e.FillRatio)} full ({Usage(e)}); {(full ? "now" : "when full")} {then}",
+                "Speed up or add consumers (nexusmq consumers " + e.Path + "), or raise the limit (MaxSizeInMessages / MaxSizeInBytes).",
+                Rb("nexusmqentitynearlyfull")));
+        }
+
         return Done(f, servers, mode);
     }
+
+    /// <summary>From this fill ratio on, the doctor warns (as the NexusMQEntityNearlyFull alert does).</summary>
+    public const double NearlyFull = 0.8;
+
+    internal static string Percent(double ratio) => Math.Round(ratio * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%";
+
+    private static string Usage(NexusEntityStats e) => string.Join(", ", new[]
+    {
+        e.MaxSizeInMessages > 0 ? $"{e.Active + e.Locked + e.Scheduled + e.Deferred} of {e.MaxSizeInMessages} messages" : null,
+        e.MaxSizeInBytes > 0 ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{e.SizeBytes:N0} of {e.MaxSizeInBytes:N0} bytes") : null
+    }.Where(x => x is not null));
 
     private static void Cluster(List<DoctorFinding> f, IReadOnlyList<DoctorServer> servers, List<DoctorServer> up)
     {

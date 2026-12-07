@@ -19,6 +19,8 @@ Commands below use `nexusmq --url <all servers> --key <key>`, shortened to `nexu
 | NexusMQFrequentElections | warning | [Frequent elections](#nexusmqfrequentelections) |
 | NexusMQDeadLetters | info | [Dead letters](#nexusmqdeadletters) |
 | NexusMQNoConsumers | warning (doctor: info) | [No consumers](#nexusmqnoconsumers) |
+| NexusMQEntityNearlyFull | warning (doctor: warning, error when full) | [Nearly full](#nexusmqentitynearlyfull) |
+| NexusMQEntityOverflowing | warning | [Overflowing](#nexusmqentityoverflowing) |
 | NexusMQBackupTooOld | warning | [Backups too old](#nexusmqbackuptooold) |
 | doctor only | | [Open broker](#open-broker), [Plain HTTP](#plain-http), [Clocks](#clocks), [Mixed versions](#mixed-versions), [Even number of voters](#even-number-of-voters), [Server not checked](#server-not-checked), [Key rejected](#key-rejected), [Standby](#standby) |
 
@@ -146,6 +148,39 @@ flight and last activity, then the entities that wait with none. The dashboard h
 
 **Fix:** start or fix the consumer. Messages that are waiting are delivered as soon as it connects. If the entity is no longer
 used, delete it (`nexusmq … delete queue <name>`).
+
+## NexusMQEntityNearlyFull
+
+**Means:** a queue or subscription with a limit (`MaxSizeInMessages` or `MaxSizeInBytes`) has been at 80% or more of it for 5
+minutes. Messages arrive faster than they are processed. When it reaches 100%, its `Overflow` policy applies: new sends are
+refused (`RejectNew`, the default), or the oldest waiting messages are deleted (`DropOldest`) or dead-lettered
+(`DeadLetterOldest`).
+
+**Check:**
+- `nexusmq … stats` (columns SIZE and FULL) or the dashboard's **Full** column: how full, against which limit.
+- `nexusmq … consumers <entity>`: are consumers connected, how many messages they hold (`IN FLIGHT`), when they last took one.
+  Few or none: see [No consumers](#nexusmqnoconsumers).
+- In/s against Out/s on the dashboard: a burst that will drain by itself, or consumers that are slower than the senders for good.
+
+**Fix:** add consumers or make them faster (`MaxConcurrentCalls`, `PrefetchCount`), or raise the limit
+(`nexusmq … create queue <name> --max-size n --max-bytes 1GB` updates it). Keep a limit: it is what protects the server's memory
+and disk from a backlog without end.
+
+## NexusMQEntityOverflowing
+
+**Means:** in the last 10 minutes an entity was full. The `action` label says what happened:
+- `rejected`: sends were refused with `QuotaExceeded` (HTTP 429). Senders got an error: nothing was lost, but their work
+  waits or fails, depending on how they handle it. A message bigger than the whole byte limit is always refused.
+- `dropped`: the oldest waiting messages were **deleted** to make room (`Overflow: DropOldest`). Meant for data where only the
+  latest matters (prices, positions, readings).
+- `deadlettered`: the oldest waiting messages were moved to the dead-letter queue (reason `MaxSizeExceeded`).
+
+**Check:** as for [Nearly full](#nexusmqentitynearlyfull); `nexusmq_messages_overflowed_total` shows how many. Dead-lettered
+ones: `nexusmq … deadletters <entity>`.
+
+**Fix:** as for [Nearly full](#nexusmqentitynearlyfull). After the backlog is gone, send dead-lettered ones back with
+`nexusmq … deadletters <entity> resend <group>`. Dropped messages are gone: if that is not acceptable, use `RejectNew` or
+`DeadLetterOldest`.
 
 ## NexusMQBackupTooOld
 

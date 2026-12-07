@@ -218,3 +218,48 @@ tests:
               summary: "orders has 5 message(s) waiting and no consumer"
               description: "Nobody has consumed orders for 10 minutes. Start or check the app that processes it (nexusmq consumers)."
               runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqnoconsumers"
+
+  # Nearly full: 85% for 5 minutes fires; 50%, and 85% for only 3 minutes, do not.
+  - interval: 1m
+    input_series:
+      - series: 'nexusmq_entity_fill_ratio{instance="n1",entity="orders",kind="queue"}'
+        values: '0.85x20'
+      - series: 'nexusmq_entity_fill_ratio{instance="n1",entity="calm",kind="queue"}'
+        values: '0.5x20'
+      - series: 'nexusmq_entity_fill_ratio{instance="n1",entity="spike",kind="queue"}'
+        values: '0.1 0.1 0.1 0.1 0.1 0.1 0.1 0.1 0.1 0.1 0.9 0.9 0.9 0.1 0.1 0.1 0.1 0.1 0.1 0.1 0.1'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NexusMQEntityNearlyFull
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: NexusMQEntityNearlyFull
+        exp_alerts:
+          - exp_labels: { severity: warning, entity: orders }
+            exp_annotations:
+              summary: "orders is 85% full"
+              description: "When it is full, new sends are refused or old messages are removed (its Overflow policy). Consumers are falling behind or the limit is too small."
+              runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqentitynearlyfull"
+
+  # Overflowing: messages dropped in the last 10 minutes fire; a counter that stays flat does not.
+  - interval: 1m
+    input_series:
+      - series: 'nexusmq_messages_overflowed_total{instance="n1",entity="ticks",action="dropped"}'
+        values: '0 0 0 0 0 5 10 15 15 15 15 15 15 15 15 15 15 15 15 15 15 15 15 15 15 15 15 15'
+      - series: 'nexusmq_messages_overflowed_total{instance="n1",entity="old",action="rejected"}'
+        values: '3x27'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NexusMQEntityOverflowing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: NexusMQEntityOverflowing
+        exp_alerts:
+          - exp_labels: { severity: warning, entity: ticks, action: dropped }
+            exp_annotations:
+              summary: "ticks is full: messages dropped"
+              description: "In the last 10 minutes ticks was full and messages were dropped."
+              runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqentityoverflowing"
+      - eval_time: 25m
+        alertname: NexusMQEntityOverflowing
+        exp_alerts: []

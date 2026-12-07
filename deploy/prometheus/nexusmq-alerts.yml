@@ -86,6 +86,25 @@ groups:
           description: "Nobody has consumed {{ $labels.entity }} for 10 minutes. Start or check the app that processes it (nexusmq consumers)."
           runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqnoconsumers"
 
+      - alert: NexusMQEntityNearlyFull
+        # Against MaxSizeInMessages / MaxSizeInBytes; entities without limits report 0.
+        expr: max by (entity) (nexusmq_entity_fill_ratio{copy!="true"}) >= 0.8
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.entity }} is {{ $value | humanizePercentage }} full"
+          description: "When it is full, new sends are refused or old messages are removed (its Overflow policy). Consumers are falling behind or the limit is too small."
+          runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqentitynearlyfull"
+
+      - alert: NexusMQEntityOverflowing
+        # A full entity refused sends (action="rejected") or removed old messages ("dropped", "deadlettered").
+        expr: sum by (entity, action) (increase(nexusmq_messages_overflowed_total[10m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.entity }} is full: messages {{ $labels.action }}"
+          description: "In the last 10 minutes {{ $labels.entity }} was full and messages were {{ $labels.action }}."
+          runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqentityoverflowing"
+
       - alert: NexusMQBackupTooOld
         # Only where scheduled backups are on (NexusMQ:Backup:Every): the newest backup on any server is over two intervals old.
         expr: (time() - max(nexusmq_backup_last_success_timestamp_seconds)) > 2 * max(nexusmq_backup_interval_seconds)
