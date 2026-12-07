@@ -122,7 +122,7 @@ internal static class Out
                 Console.WriteLine(JsonSerializer.Serialize(new
                 {
                     m.SequenceNumber, m.MessageId, m.Subject, m.CorrelationId, m.SessionId, m.ContentType,
-                    Properties = m.ApplicationProperties, m.DeliveryCount, m.EnqueuedTimeUtc, m.State,
+                    Properties = m.ApplicationProperties, m.DeliveryCount, m.Priority, m.EnqueuedTimeUtc, m.State,
                     m.DeadLetterReason, m.DeadLetterErrorDescription, Body = m.BodyAsString
                 }, new JsonSerializerOptions(options) { WriteIndented = false }));
                 continue;
@@ -131,6 +131,7 @@ internal static class Out
             if (m.Subject is not null) meta.Add($"subject={m.Subject}");
             if (m.SessionId is not null) meta.Add($"session={m.SessionId}");
             if (m.DeliveryCount > 0) meta.Add($"deliveries={m.DeliveryCount}");
+            if (m.Priority > 0) meta.Add($"priority={m.Priority}");
             if (m.State is NexusMessageState.Scheduled or NexusMessageState.Deferred) meta.Add(m.State.ToString().ToLowerInvariant());
             if (m.DeadLetterReason is not null) meta.Add($"dlq={m.DeadLetterReason}");
             foreach (var (k, v) in m.ApplicationProperties) meta.Add($"{k}={v}");
@@ -158,7 +159,7 @@ internal static class Help
 
         Messages:
           nexusmq send <entity> <body | @file> [--subject s] [--session id] [--prop k=v]... [--count n]
-                       [--delay seconds] [--ttl seconds] [--message-id id] [--routing-key key]
+                       [--delay seconds] [--ttl seconds] [--message-id id] [--routing-key key] [--priority n]
                        (entity = queue, topic, or exchanges/<name>; the body can also be piped in)
           nexusmq peek <entity> [--max 20] [--from seq]                  browse without locking
           nexusmq receive <entity> [--max 1] [--wait 5] [--abandon | --deadletter]   lock, print, complete
@@ -173,7 +174,7 @@ internal static class Help
         Topology:
           nexusmq stats | topology | metrics
           nexusmq create queue <name> [--session] [--max-delivery n] [--lock s] [--ttl s] [--dedup s]
-                                      [--max-size n] [--forward-to x] [--forward-dlq-to x]
+                                      [--max-size n] [--forward-to x] [--forward-dlq-to x] [--max-priority n]
           nexusmq create topic <name> [--dedup seconds]
           nexusmq create subscription <topic> <name> [--sql "region = 'eu'"] [--action "SET p = 'x'"] [--subject "order.#"]
           nexusmq create exchange <name> <direct | fanout | topic | headers>

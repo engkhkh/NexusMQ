@@ -18,6 +18,8 @@ public sealed class SendMessageRequest
     public string? BodyBase64 { get; set; }
     public DateTimeOffset? ScheduledEnqueueTimeUtc { get; set; }
     public TimeSpan? TimeToLive { get; set; }
+    /// <summary>Delivery priority (0 lowest); counts on entities with MaxPriority set.</summary>
+    public int? Priority { get; set; }
     /// <summary>Binary batch only: how many bytes of the body section belong to this message.</summary>
     public int? BodyLength { get; set; }
     /// <summary>Binary batch only: the raw body, cut from the body section.</summary>
@@ -37,7 +39,8 @@ public sealed class SendMessageRequest
              : BodyBase64 is not null ? Convert.FromBase64String(BodyBase64)
              : Body is not null ? Encoding.UTF8.GetBytes(Body) : [],
         ScheduledEnqueueTimeUtc = ScheduledEnqueueTimeUtc,
-        TimeToLive = TimeToLive
+        TimeToLive = TimeToLive,
+        Priority = Priority ?? 0
     };
 }
 
@@ -58,6 +61,7 @@ public sealed class MessageResponse
     public DateTimeOffset? ScheduledEnqueueTimeUtc { get; init; }
     public DateTimeOffset? ExpiresAtUtc { get; init; }
     public int DeliveryCount { get; init; }
+    public int Priority { get; init; }
     public MessageState State { get; init; }
     public string? DeadLetterReason { get; init; }
     public string? DeadLetterErrorDescription { get; init; }
@@ -81,6 +85,7 @@ public sealed class MessageResponse
         ScheduledEnqueueTimeUtc = m.ScheduledEnqueueTimeUtc,
         ExpiresAtUtc = m.ExpiresAtUtc,
         DeliveryCount = m.DeliveryCount,
+        Priority = m.Priority,
         State = m.State,
         DeadLetterReason = m.DeadLetterReason,
         DeadLetterErrorDescription = m.DeadLetterErrorDescription,

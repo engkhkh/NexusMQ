@@ -8,7 +8,7 @@ namespace NexusMQ.Core;
 /// <summary>
 /// Azure Service Bus-style SQL filter (subset of SQL-92) evaluated against message properties.
 /// <para>Identifiers: <c>sys.MessageId, sys.CorrelationId, sys.Subject (sys.Label), sys.To, sys.ReplyTo,
-/// sys.ContentType, sys.SessionId</c>; anything else (optionally prefixed <c>user.</c>, or written <c>[with spaces]</c>)
+/// sys.ContentType, sys.SessionId, sys.Priority</c>; anything else (optionally prefixed <c>user.</c>, or written <c>[with spaces]</c>)
 /// is an application property.</para>
 /// <para>Operators: <c>= &lt;&gt; != &gt; &gt;= &lt; &lt;= AND OR NOT LIKE (with % and _ and ESCAPE) IN (...) IS [NOT] NULL EXISTS(prop)</c>,
 /// parentheses, literals <c>'text'</c>, numbers, TRUE, FALSE, NULL. Values that look like numbers compare numerically.</para>
@@ -292,6 +292,7 @@ public sealed class SqlFilter
                     "replyto" => m => m.ReplyTo,
                     "contenttype" => m => m.ContentType,
                     "sessionid" => m => m.SessionId,
+                    "priority" => m => m.Priority.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     _ => throw new NexusException(NexusErrorCode.BadRequest, $"Unknown system property '{name}'.")
                 };
             }

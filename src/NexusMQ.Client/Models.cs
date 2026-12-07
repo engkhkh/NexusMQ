@@ -36,6 +36,11 @@ public sealed class NexusMessage
     public byte[] Body { get; set; } = [];
     public DateTimeOffset? ScheduledEnqueueTime { get; set; }
     public TimeSpan? TimeToLive { get; set; }
+    /// <summary>
+    /// Delivery priority, 0 (default, lowest) and up. On a queue or subscription with <see cref="NexusQueueOptions.MaxPriority"/>,
+    /// higher ones are delivered first; elsewhere it is kept but has no effect.
+    /// </summary>
+    public int Priority { get; set; }
 }
 
 public enum NexusMessageState { Active, Locked, Scheduled, Deferred }
@@ -63,6 +68,7 @@ public sealed class NexusReceivedMessage
     public DateTimeOffset? ScheduledEnqueueTimeUtc { get; init; }
     public DateTimeOffset? ExpiresAtUtc { get; init; }
     public int DeliveryCount { get; init; }
+    public int Priority { get; init; }
     public NexusMessageState State { get; init; }
     public string? DeadLetterReason { get; init; }
     public string? DeadLetterErrorDescription { get; init; }
@@ -98,6 +104,11 @@ public sealed class NexusQueueOptions
     public string? ForwardTo { get; set; }
     /// <summary>Send dead-lettered messages here instead of this entity's own $deadletter queue.</summary>
     public string? ForwardDeadLetteredMessagesTo { get; set; }
+    /// <summary>
+    /// Message priorities (RabbitMQ's <c>x-max-priority</c>): 0 = off (FIFO); 1–255 = a higher <see cref="NexusMessage.Priority"/> is
+    /// delivered first, FIFO within a priority, priorities above this count as this. Keep it small (10 or fewer).
+    /// </summary>
+    public int MaxPriority { get; set; }
 }
 
 /// <summary>Correlation filter; every non-null field must match. SubjectPattern supports '*' and '#'.</summary>

@@ -109,6 +109,10 @@ if want cli; then
   check "resend from dead-letter back to source" cli "${C[@]}" resend 'clitest/$deadletter' "$DLSEQ"
   SEQ=$(cli "${C[@]}" peek clitest --json | head -1 | json_get "d['sequenceNumber']")
   check "delete single message" cli "${C[@]}" delete-message clitest "$SEQ"
+  check "create a priority queue" cli "${C[@]}" create queue cliprio --max-priority 9
+  cli "${C[@]}" send cliprio low --priority 1 >/dev/null; cli "${C[@]}" send cliprio plain >/dev/null; cli "${C[@]}" send cliprio urgent --priority 9 >/dev/null
+  check "peek shows the priority" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 peek cliprio | grep -q 'priority=9'"
+  check "receive takes the highest priority first" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 receive cliprio --max 3 --json | python3 -c 'import json,sys; b=[json.loads(l)[\"body\"] for l in sys.stdin]; assert b == [\"urgent\",\"low\",\"plain\"], b'"
   check "deleting it again fails cleanly" bash -c "! dotnet '$CLI_DLL' --url http://localhost:5700 delete-message clitest $SEQ 2>/dev/null"
   check "audit log recorded the actions" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 audit | grep -q 'messages/resend'"
   check "unknown command exits with 2" bash -c "dotnet '$CLI_DLL' bogus >/dev/null 2>&1; test \$? -eq 2"

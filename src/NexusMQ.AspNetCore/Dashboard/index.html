@@ -204,7 +204,7 @@ async function peek(path) {
     $('peekPath').textContent = path; $('peekReload').style.display = ''; $('msgDetail').style.display = 'none';
     const isDlq = path.endsWith('/$deadletter');
     $('msgs').innerHTML = currentMsgs.map((m, i) => `<tr>
-      <td>${m.sequenceNumber}</td><td>${esc(m.subject)}</td><td><span class="tag">${m.state}</span></td><td class="num">${m.deliveryCount}</td>
+      <td>${m.sequenceNumber}</td><td>${esc(m.subject)}</td><td><span class="tag">${m.state}</span>${m.priority ? ` <span class="tag" title="priority">p${m.priority}</span>` : ''}</td><td class="num">${m.deliveryCount}</td>
       <td class="${m.deadLetterReason ? 'dl' : ''}">${esc(m.deadLetterReason)}</td>
       <td style="max-width:260px;overflow:hidden;text-overflow:ellipsis">${esc(decode(m.bodyBase64).slice(0, 80))}</td>
       <td><button class="ghost" onclick="showMsg(${i})">view</button>${serving ? `

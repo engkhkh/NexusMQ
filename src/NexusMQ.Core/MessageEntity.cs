@@ -19,7 +19,48 @@ public sealed class MessageEntity
     private readonly TimeProvider _time;
     private readonly BrokerMetrics _metrics;
 
-    private readonly SortedDictionary<long, BrokerMessage> _active = new();
+    private readonly ActiveSet _active;
+
+    /// <summary>
+    /// Messages ready to deliver, in delivery order: highest priority first (when <see cref="QueueOptions.MaxPriority"/> is set),
+    /// then by sequence number. Looked up and removed by sequence number like a dictionary.
+    /// </summary>
+    private sealed class ActiveSet(Func<BrokerMessage, int> rank)
+    {
+        private readonly SortedDictionary<(int NegPriority, long Seq), BrokerMessage> _ordered = new();
+        private readonly Dictionary<long, (int, long)> _keys = new();
+        public int Count => _ordered.Count;
+        public IEnumerable<BrokerMessage> Values => _ordered.Values;
+        public BrokerMessage this[long seq]
+        {
+            set
+            {
+                Remove(seq);
+                var key = (-rank(value), seq);
+                _ordered[key] = value;
+                _keys[seq] = key;
+            }
+        }
+        public BrokerMessage Peek() => _ordered.First().Value;
+        public bool TryGetValue(long seq, out BrokerMessage m)
+        {
+            if (_keys.TryGetValue(seq, out var k)) return _ordered.TryGetValue(k, out m!);
+            m = null!;
+            return false;
+        }
+        public bool Remove(long seq) => _keys.Remove(seq, out var k) && _ordered.Remove(k);
+        public void Clear() { _ordered.Clear(); _keys.Clear(); }
+        /// <summary>Re-sort after the priority settings changed.</summary>
+        public void Reorder()
+        {
+            var all = _ordered.Values.ToList();
+            Clear();
+            foreach (var m in all) this[m.SequenceNumber] = m;
+        }
+    }
+
+    /// <summary>The priority a message is delivered at: its own, capped at MaxPriority (RabbitMQ's rule); 0 without priorities.</summary>
+    private int Rank(BrokerMessage m) => !IsDeadLetterQueue && _options.MaxPriority > 0 ? Math.Clamp(m.Priority, 0, _options.MaxPriority) : 0;
     private readonly Dictionary<Guid, LockEntry> _locked = new();
     private readonly SortedDictionary<long, BrokerMessage> _scheduled = new();
     private readonly SortedDictionary<long, BrokerMessage> _deferred = new();
@@ -42,7 +83,20 @@ public sealed class MessageEntity
 
     public string Path { get; }
     public string Kind { get; }
-    public QueueOptions Options { get; set; }
+    private QueueOptions _options = null!;
+    public QueueOptions Options
+    {
+        get => _options;
+        set
+        {
+            lock (_gate)
+            {
+                var reorder = _options is not null && _options.MaxPriority != value.MaxPriority;
+                _options = value;
+                if (reorder) _active.Reorder();
+            }
+        }
+    }
     public bool IsDeadLetterQueue { get; }
     public MessageEntity? DeadLetterQueue { get; }
 
@@ -55,6 +109,7 @@ public sealed class MessageEntity
         BrokerMetrics? metrics = null, bool isDeadLetter = false, Func<long>? committedIndex = null)
     {
         _committedIndex = committedIndex;
+        _active = new ActiveSet(Rank);
         Path = path;
         Kind = kind;
         Options = options;
@@ -133,7 +188,8 @@ public sealed class MessageEntity
             ApplicationProperties = outgoing.ApplicationProperties is null ? new() : new(outgoing.ApplicationProperties),
             Body = outgoing.Body ?? [],
             ScheduledEnqueueTimeUtc = outgoing.ScheduledEnqueueTimeUtc,
-            TimeToLive = outgoing.TimeToLive
+            TimeToLive = outgoing.TimeToLive,
+            Priority = outgoing.Priority
         };
     }
 
@@ -221,14 +277,15 @@ public sealed class MessageEntity
             {
                 while (result.Count < maxMessages && _active.Count > 0)
                 {
-                    var next = _active.First().Value;
+                    var next = _active.Peek();
                     if (next.RequiredCommitIndex > committed) break;
                     TakeForDelivery(next, mode, now, result, toDeadLetter);
                 }
             }
             else
             {
-                foreach (var m in _active.Values.Where(m => m.SessionId == sessionId).ToList())
+                // Within a session, order is the point: FIFO, whatever the priorities (they choose which session goes next).
+                foreach (var m in _active.Values.Where(m => m.SessionId == sessionId).OrderBy(m => m.SequenceNumber).ToList())
                 {
                     if (result.Count >= maxMessages || m.RequiredCommitIndex > committed) break;
                     TakeForDelivery(m, mode, now, result, toDeadLetter);

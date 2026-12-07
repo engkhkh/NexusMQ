@@ -522,6 +522,25 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   `publish orders` → `deliver orders` → `process orders`).
 - Test runner (local) now disposes `IAsyncDisposable` test classes, as xUnit does.
 
+## Message priorities (Phase 29, 1.27)
+- `QueueOptions.MaxPriority` (0 = off, 1–255), like RabbitMQ's `x-max-priority`, on queues and subscriptions; `Priority` on
+  `OutgoingMessage` / `BrokerMessage` / `NexusMessage` (wire field `priority`, omitted when 0), shown by peek, receive and push.
+- The active set is now ordered by (priority descending, sequence number) with a sequence-number index (`MessageEntity.ActiveSet`),
+  so taking the next message stays O(log n); without `MaxPriority` the order is the old FIFO. Priorities above the maximum count as
+  the maximum, below 0 as 0 (RabbitMQ's rule); changing `MaxPriority` re-sorts the waiting messages. Abandoned messages return to
+  their place; dead-letter queues stay FIFO.
+- Sessions: FIFO inside a session whatever the priorities (order is the point of a session); the highest waiting priority decides
+  which session is handed out next.
+- Committed-only delivery in a cluster still stops at the first unconfirmed message in delivery order. The priority is part of
+  the stored and replicated message, so a new leader rebuilds the same order; backups keep it. SQL filters can use `sys.Priority`.
+- Client `NexusMessage.Priority`, `NexusQueueOptions.MaxPriority`; CLI `send --priority n`, `create queue --max-priority n`, peek
+  shows `priority=n`; dashboard message browser shows `pN`.
+- Mixed versions: a server before 1.27 ignores the field, so priorities only take effect once every server is upgraded.
+- Tests: ordering, FIFO without priorities, the cap, abandon, re-sorting on update, sessions, subscriptions and `sys.Priority`,
+  validation, a restart from disk and dead letters (fails when the ranking is removed); over HTTP with binary and JSON sends, push
+  with a processor; a cluster whose leader is killed delivers in priority order from the new leader; CLI regression. Benchmark
+  unchanged (single server WebSocket about 10,600 msg/s).
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -565,6 +584,7 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   dashboard, doctor, metrics and an alert; restore drill on Windows in CI.
 - **Phase 28 (done)**: distributed tracing: `traceparent` on every message, spans in the client and the server, an OTLP exporter
   with no dependencies (`AddNexusMQTracing`), Jaeger in the cluster compose file.
-- **Phase 29 (next)**: message priorities (like RabbitMQ's `x-max-priority`): a queue option `MaxPriority`, `Priority` on each
-  message, higher ones delivered first, order kept within a priority, sessions and the cluster included.
+- **Phase 29 (done)**: message priorities (`MaxPriority`, `Priority`), sessions and the cluster included.
+- **Phase 30 (next)**: dead-letter insight: the dashboard and CLI group dead letters by reason and error, show when each group
+  started, and resend or delete a whole group at once (with a dry run), plus a per-entity dead-letter rate in the metrics.
 - **Later**: a published benchmark on proper hardware.

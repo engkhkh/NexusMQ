@@ -35,6 +35,8 @@ public enum ExchangeType
 public sealed class BrokerMessage
 {
     public long SequenceNumber { get; set; }
+    /// <summary>Delivery priority (0 lowest). Counts only on entities with <see cref="QueueOptions.MaxPriority"/> set.</summary>
+    public int Priority { get; set; }
     public string MessageId { get; set; } = Guid.NewGuid().ToString("N");
     public string? CorrelationId { get; set; }
     /// <summary>Label / routing key (Azure "Subject", RabbitMQ routing key).</summary>
@@ -63,6 +65,7 @@ public sealed class BrokerMessage
     public BrokerMessage Clone() => new()
     {
         SequenceNumber = SequenceNumber,
+        Priority = Priority,
         MessageId = MessageId,
         CorrelationId = CorrelationId,
         Subject = Subject,
@@ -98,6 +101,8 @@ public sealed class OutgoingMessage
     public byte[]? Body { get; set; }
     public DateTimeOffset? ScheduledEnqueueTimeUtc { get; set; }
     public TimeSpan? TimeToLive { get; set; }
+    /// <summary>Delivery priority (0 lowest). Higher ones are delivered first on entities with <see cref="QueueOptions.MaxPriority"/>.</summary>
+    public int Priority { get; set; }
 }
 
 /// <summary>A message handed to a consumer.</summary>
@@ -129,6 +134,12 @@ public sealed class QueueOptions
     public string? ForwardTo { get; set; }
     /// <summary>Send dead-lettered messages to this queue/topic instead of this entity's own $deadletter queue.</summary>
     public string? ForwardDeadLetteredMessagesTo { get; set; }
+    /// <summary>
+    /// Message priorities, like RabbitMQ's <c>x-max-priority</c>: 0 (default) = off, plain FIFO; 1–255 = messages with a higher
+    /// <see cref="OutgoingMessage.Priority"/> are delivered first, FIFO within a priority. Priorities above this count as this.
+    /// Within a session messages stay in order; the priority picks which session is handed out next.
+    /// </summary>
+    public int MaxPriority { get; set; }
 }
 
 /// <summary>A session lock held by one receiver.</summary>

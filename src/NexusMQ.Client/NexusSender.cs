@@ -85,7 +85,8 @@ public sealed class NexusSender
         BodyBase64 = base64 ? Convert.ToBase64String(m.Body) : null,
         BodyLength = base64 ? (int?)null : m.Body.Length,
         ScheduledEnqueueTimeUtc = m.ScheduledEnqueueTime,
-        m.TimeToLive
+        m.TimeToLive,
+        Priority = m.Priority == 0 ? (int?)null : m.Priority
     };
 
     /// <summary>

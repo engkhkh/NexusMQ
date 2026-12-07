@@ -69,7 +69,8 @@ try
                 MessageId = a.Opt("message-id") is { } id ? (count > 1 ? $"{id}-{i}" : id) : null,
                 ApplicationProperties = new Dictionary<string, string>(props),
                 ScheduledEnqueueTime = a.Opt("delay") is { } d ? DateTimeOffset.UtcNow.AddSeconds(double.Parse(d)) : null,
-                TimeToLive = a.Opt("ttl") is { } t ? TimeSpan.FromSeconds(double.Parse(t)) : null
+                TimeToLive = a.Opt("ttl") is { } t ? TimeSpan.FromSeconds(double.Parse(t)) : null,
+                Priority = a.Opt("priority") is { } pr ? int.Parse(pr) : 0
             };
             var delivered = 0;
             if (a.Opt("routing-key") is { } routingKey)
@@ -499,13 +500,14 @@ void PrintSecret(NexusKeySecret r)
 
 static NexusQueueOptions? QueueOptions(Args a)
 {
-    if (!new[] { "session", "max-delivery", "lock", "ttl", "dedup", "max-size", "forward-to", "forward-dlq-to" }.Any(o => a.Has(o) || a.Opt(o) is not null)) return null;
+    if (!new[] { "session", "max-delivery", "lock", "ttl", "dedup", "max-size", "forward-to", "forward-dlq-to", "max-priority" }.Any(o => a.Has(o) || a.Opt(o) is not null)) return null;
     var o = new NexusQueueOptions { RequiresSession = a.Has("session") };
     if (a.Opt("max-delivery") is { } md) o.MaxDeliveryCount = int.Parse(md);
     if (a.Opt("lock") is { } l) o.LockDuration = TimeSpan.FromSeconds(double.Parse(l));
     if (a.Opt("ttl") is { } t) o.DefaultTimeToLive = TimeSpan.FromSeconds(double.Parse(t));
     if (a.Opt("dedup") is { } d) o.DuplicateDetectionWindow = TimeSpan.FromSeconds(double.Parse(d));
     if (a.Opt("max-size") is { } ms) o.MaxSizeInMessages = int.Parse(ms);
+    if (a.Opt("max-priority") is { } mp) o.MaxPriority = int.Parse(mp);
     o.ForwardTo = a.Opt("forward-to");
     o.ForwardDeadLetteredMessagesTo = a.Opt("forward-dlq-to");
     return o;

@@ -466,6 +466,25 @@ public sealed class ClusterTests : IDisposable
     }
 
     [Fact]
+    public async Task Priorities_are_replicated_and_kept_after_a_leader_change()
+    {
+        using var client = new NexusClient(AllUrls, "master");
+        await client.Admin.CreateQueueAsync("prio", new NexusQueueOptions { MaxPriority = 5 });
+        await client.CreateSender("prio").SendMessagesAsync([
+            new NexusMessage("p0"), new NexusMessage("p5") { Priority = 5 }, new NexusMessage("p2") { Priority = 2 }]);
+        var leader = await LeaderId();
+        Kill(leader);
+        var got = new List<string>();
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (got.Count < 3 && DateTime.UtcNow < until)
+        {
+            try { got.AddRange((await client.CreateReceiver("prio", NexusReceiveMode.ReceiveAndDelete).ReceiveMessagesAsync(3, TimeSpan.FromSeconds(1))).Select(m => m.BodyAsString)); }
+            catch (NexusClientException) { await Task.Delay(200); }
+        }
+        Assert.Equal(["p5", "p2", "p0"], got); // the new leader rebuilt the queue in priority order
+    }
+
+    [Fact]
     public async Task Restarted_node_catches_up()
     {
         var leader = await LeaderId();

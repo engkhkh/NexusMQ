@@ -154,6 +154,11 @@ await client.Admin.CreateSubscriptionAsync("events", "eu",
 await client.Admin.CreateQueueAsync("payments", new NexusQueueOptions { DuplicateDetectionWindow = TimeSpan.FromMinutes(10) });
 await client.CreateSender("payments").SendMessageAsync(new NexusMessage(json) { MessageId = $"payment-{orderId}" });
 
+// Priorities (RabbitMQ's x-max-priority): higher first, FIFO within a priority
+await client.Admin.CreateQueueAsync("jobs", new NexusQueueOptions { MaxPriority = 9 });
+await client.CreateSender("jobs").SendMessageAsync(new NexusMessage("rebuild index") { Priority = 1 });
+await client.CreateSender("jobs").SendMessageAsync(new NexusMessage("password reset email") { Priority = 9 });  // delivered first
+
 // Delayed delivery, TTL, dead letters
 await sender.ScheduleMessageAsync(msg, DateTimeOffset.UtcNow.AddMinutes(5));
 msg.TimeToLive = TimeSpan.FromHours(1);
