@@ -87,6 +87,10 @@ Set `NEXUSMQ_URL` and `NEXUSMQ_KEY` (or pass `--url` / `--key`). Run `nexusmq he
 - **Message browser:** the dashboard's peek/DLQ view lists messages with **view**, **resend** and **delete** buttons.
   From the CLI: `nexusmq resend 'orders/$deadletter' 12` moves one message back to where it failed, `nexusmq resend orders 12 --to archive --copy`
   copies one elsewhere, and `nexusmq delete-message orders 12` removes one.
+- **Consumers:** `nexusmq consumers` shows who consumes each queue and subscription (processors over WebSocket, receivers over
+  HTTP) with key, app and machine (`NexusClientOptions.ClientName`), prefetch, messages in flight and last activity, and which
+  queues have messages waiting with nobody consuming them. Also on the dashboard, in Prometheus (`nexusmq_entity_consumers`), as
+  the `NexusMQNoConsumers` alert and in `nexusmq doctor`.
 - **Dead-letter groups:** `nexusmq deadletters orders` groups dead letters by reason and error (ids and numbers ignored), with
   counts and when each group started; `nexusmq deadletters orders resend <group> --dry-run` (then without) sends a whole group
   back, `delete <group>` removes one. The same on the dashboard's DLQ view, in the client (`GetDeadLetterGroupsAsync`) and in

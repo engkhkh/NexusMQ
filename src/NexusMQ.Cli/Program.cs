@@ -405,6 +405,15 @@ try
             break;
         }
 
+        case "consumers":
+        {
+            // nexusmq consumers [entity]: who consumes what, and what waits with nobody consuming it
+            var report = await admin.GetConsumersAsync(a.Next(), cts.Token);
+            if (json) { Out.Json(report, jsonOut); break; }
+            Out.Consumers(report);
+            break;
+        }
+
         case "deadletters":
         {
             // nexusmq deadletters <entity>                     groups by reason and error

@@ -121,6 +121,15 @@ if want cli; then
   check "the group is back in its queue" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 peek cligroups --json | wc -l | grep -qx 3"
   check "an unknown group fails cleanly" bash -c "! dotnet '$CLI_DLL' --url http://localhost:5700 deadletters cligroups delete 0000000000 2>/dev/null"
   check "metrics count dead letters by reason" bash -c "curl -s localhost:5700/api/metrics | grep -q 'nexusmq_messages_deadlettered_by_reason_total{entity=\"cligroups\",reason=\"MaxDeliveryCountExceeded\"} 3'"
+  cli "${C[@]}" create queue cliconsumed >/dev/null
+  cli "${C[@]}" send cliconsumed waiting >/dev/null
+  check "consumers lists a queue waiting with no consumer" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 consumers | grep -A20 'no consumer' | grep -q 'cliconsumed: 1'"
+  timeout 20 dotnet "$CLI_DLL" --url http://localhost:5700 listen cliconsumed > "$WORK/listen.out" 2>&1 &
+  LISTEN_PID=$!
+  check "a listening CLI shows as a push consumer with its name" bash -c "for i in \$(seq 50); do dotnet '$CLI_DLL' --url http://localhost:5700 consumers cliconsumed --json | python3 -c 'import json,sys; r=json.load(sys.stdin); c=r[\"consumers\"]; assert c and c[0][\"kind\"]==\"push\" and c[0][\"client\"].startswith(\"nexusmq@\")' 2>/dev/null && exit 0; sleep 0.2; done; exit 1"
+  check "metrics count the consumer" bash -c "curl -s localhost:5700/api/metrics | grep -q 'nexusmq_entity_consumers{entity=\"cliconsumed\",kind=\"queue\",via=\"push\"} 1'"
+  kill "$LISTEN_PID" 2>/dev/null; wait "$LISTEN_PID" 2>/dev/null
+  check "the listener got the waiting message" grep -q waiting "$WORK/listen.out"
   check "create a priority queue" cli "${C[@]}" create queue cliprio --max-priority 9
   cli "${C[@]}" send cliprio low --priority 1 >/dev/null; cli "${C[@]}" send cliprio plain >/dev/null; cli "${C[@]}" send cliprio urgent --priority 9 >/dev/null
   check "peek shows the priority" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 peek cliprio | grep -q 'priority=9'"

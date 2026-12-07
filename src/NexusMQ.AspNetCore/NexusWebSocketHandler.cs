@@ -79,6 +79,7 @@ internal sealed class NexusWebSocketHandler
         public string? RequestedSessionId { get; init; }
         public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(5);
         public SessionHandle? CurrentSession { get; set; }
+        public NexusConsumerRegistry.PushEntry? Consumer { get; set; }
 
         public int Outstanding()
         {
@@ -108,6 +109,8 @@ internal sealed class NexusWebSocketHandler
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     /// <summary>Client asked for <c>?binaryBodies=1</c>: deliveries are binary frames carrying the raw body (no base64).</summary>
     internal bool BinaryBodies { get; init; }
+    /// <summary>What the client calls itself (X-NexusMQ-Client header or ?client=).</summary>
+    internal string? ClientName { get; init; }
     private readonly ConcurrentDictionary<string, Subscription> _subs = new(StringComparer.Ordinal);
 
     private NexusWebSocketHandler(WebSocket socket, Broker broker, NexusServerOptions options, ILogger log,
@@ -148,7 +151,8 @@ internal sealed class NexusWebSocketHandler
         var handler = new NexusWebSocketHandler(socket, http.RequestServices.GetRequiredService<Broker>(), options, log, auth, caller, audit, http.Connection.RemoteIpAddress?.ToString(),
             http.RequestServices.GetRequiredService<NexusNode>())
         {
-            BinaryBodies = http.Request.Query["binaryBodies"] is { Count: > 0 } b && (b[0] == "1" || string.Equals(b[0], "true", StringComparison.OrdinalIgnoreCase))
+            BinaryBodies = http.Request.Query["binaryBodies"] is { Count: > 0 } b && (b[0] == "1" || string.Equals(b[0], "true", StringComparison.OrdinalIgnoreCase)),
+            ClientName = NexusBrokerExtensions.ClientName(http)
         };
         using var shutdown = NexusShutdown.Linked(http); // clients reconnect (to the new leader) instead of holding up the shutdown
         await handler.RunAsync(shutdown.Token);
@@ -283,6 +287,8 @@ internal sealed class NexusWebSocketHandler
         };
         if (!_subs.TryAdd(sub.Id, sub))
             throw new NexusException(NexusErrorCode.EntityAlreadyExists, $"Subscription id '{sub.Id}' is already in use on this connection.");
+        sub.Consumer = _node.Consumers.AddPush(sub.Entity, _auth.Actor(_caller), ClientName, _remoteIp, mode.ToString(), sub.Prefetch,
+            sub.Sessions, sub.Outstanding, () => sub.CurrentSession?.SessionId);
         sub.Pump = Task.Run(() => sub.Sessions ? PumpSessionsAsync(sub, entity.Options.LockDuration) : PumpAsync(sub));
         await SendOkAsync(f.Req, new { subscribed = sub.Id });
     }
@@ -308,6 +314,7 @@ internal sealed class NexusWebSocketHandler
                     if (r.LockToken is { } token) sub.InFlight[token] = r.LockedUntilUtc ?? DateTimeOffset.UtcNow.AddSeconds(30);
                     else Interlocked.Increment(ref sub.UnackedNoLock);
                 }
+                sub.Consumer?.OnDelivered(batch.Count);
                 foreach (var r in batch)
                 {
                     NexusServerTracing.Delivered(sub.Entity, r, "push");
@@ -370,6 +377,7 @@ internal sealed class NexusWebSocketHandler
                                 if (r.LockToken is { } token) sub.InFlight[token] = r.LockedUntilUtc ?? DateTimeOffset.UtcNow.AddSeconds(30);
                                 else Interlocked.Increment(ref sub.UnackedNoLock);
                             }
+                            sub.Consumer?.OnDelivered(batch.Count);
                             foreach (var r in batch)
                             {
                                 NexusServerTracing.Delivered(sub.Entity, r, "push");
@@ -461,6 +469,7 @@ internal sealed class NexusWebSocketHandler
 
     private async Task StopAsync(Subscription sub)
     {
+        if (sub.Consumer is { } c) _node.Consumers.RemovePush(c);
         await sub.Cts.CancelAsync();
         if (sub.Pump is not null)
         {

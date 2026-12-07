@@ -187,6 +187,7 @@ public sealed class NexusNode : IDisposable
         _store = store;
         _auth = auth;
         _log = log;
+        Consumers.Window = options.ConsumerActivityWindow > TimeSpan.Zero ? options.ConsumerActivityWindow : TimeSpan.FromMinutes(2);
         Role = Options.Role;
 
         if (ClusterOptions.Enabled)
@@ -286,7 +287,7 @@ public sealed class NexusNode : IDisposable
     /// </summary>
     internal NexusReads Reads(HttpContext http)
     {
-        if (_broker is { } broker) return new NexusReads(broker, null, null, Raft);
+        if (_broker is { } broker) return new NexusReads(broker, null, null, Raft, Consumers);
         if (_readModel is null || !WantsStale(http)) _ = Broker; // throws Standby, as before
         var age = StaleForMs();
         var h = http.Response.Headers;
@@ -297,6 +298,8 @@ public sealed class NexusNode : IDisposable
         return new NexusReads(null, _readModel, age, Raft);
     }
     internal IMessageStore Store => _store;
+    /// <summary>Consumers connected to this server (they connect to the leader / primary).</summary>
+    public NexusConsumerRegistry Consumers { get; } = new();
     internal NexusAuthorizer Authorizer => _auth;
 
     private void OnLeadershipChanged(bool leading)
@@ -576,13 +579,14 @@ internal static class NexusReplicationStream
 /// answers its peers; if the hand-over fails the others elect a leader as usual.
 /// </summary>
 /// <summary>A read-only view: the live broker (leader/primary) or this server's own copy (stale read on a follower/standby).</summary>
-internal sealed class NexusReads(Broker? broker, ReadModelStore? copy, long? staleForMs, NexusMQ.Core.Cluster.RaftNode? raft = null)
+internal sealed class NexusReads(Broker? broker, ReadModelStore? copy, long? staleForMs, NexusMQ.Core.Cluster.RaftNode? raft = null,
+    NexusConsumerRegistry? consumers = null)
 {
     public List<EntityStats> GetStats() => broker?.GetStats() ?? copy!.GetStats();
     public TopologySnapshot GetTopology() => broker?.GetTopology() ?? copy!.GetTopology();
     public List<BrokerMessage> Peek(string path, long from, int max) => broker?.Peek(path, from, max) ?? copy!.Peek(path, from, max);
     public string RenderMetrics() =>
-        (broker is not null ? PrometheusExporter.Render(broker) : PrometheusExporter.RenderCopy(copy!.GetStats(), staleForMs))
+        (broker is not null ? PrometheusExporter.Render(broker, consumers) : PrometheusExporter.RenderCopy(copy!.GetStats(), staleForMs))
         + (raft is null ? "" : PrometheusExporter.RenderCluster(raft.Status()));
 }
 

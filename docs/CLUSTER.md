@@ -238,6 +238,7 @@ home page, and Jaeger (http://localhost:16686) for traces of traced sends (see "
 | NexusMQFollowerOutOfContact | a server has not heard from the leader for over 5 s, for a minute |
 | NexusMQFrequentElections | more than 3 elections in 15 minutes (hand-overs not counted) |
 | NexusMQDeadLetters | messages were dead-lettered in an entity in the last 10 minutes |
+| NexusMQNoConsumers | an entity has had messages waiting and no consumer for 10 minutes |
 | NexusMQBackupTooOld | scheduled backups are on, but the newest one is over two intervals old (10 minutes) |
 
 ### Getting alerts to people (Alertmanager)

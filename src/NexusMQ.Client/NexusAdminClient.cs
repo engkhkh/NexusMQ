@@ -56,6 +56,15 @@ public sealed class NexusAdminClient
         (await _client.SendAsync<Dictionary<string, int>>(HttpMethod.Post, $"api/resubmit/{NexusClient.Encode(entityPath)}", null, ct)
             .ConfigureAwait(false))["resubmitted"];
 
+    /// <summary>
+    /// Who consumes what on the server (the leader in a cluster): WebSocket subscribers (processors) and recent HTTP receivers,
+    /// with their key, client name, prefetch, messages in flight and last activity, plus every entity's waiting messages and
+    /// consumer count. Needs the Monitor right (on that entity, or broker-wide for all).
+    /// </summary>
+    public Task<NexusConsumersReport> GetConsumersAsync(string? entityPath = null, CancellationToken ct = default) =>
+        _client.SendAsync<NexusConsumersReport>(HttpMethod.Get,
+            entityPath is null ? "api/consumers" : $"api/consumers/{NexusClient.Encode(entityPath)}", null, ct);
+
     /// <summary>Dead letters of an entity (or of the "x/$deadletter" path itself) grouped by reason and error, largest first.</summary>
     public Task<List<NexusDeadLetterGroup>> GetDeadLetterGroupsAsync(string entityPath, CancellationToken ct = default) =>
         _client.SendAsync<List<NexusDeadLetterGroup>>(HttpMethod.Get, $"api/deadletters/groups/{NexusClient.Encode(entityPath)}", null, ct);

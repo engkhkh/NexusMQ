@@ -194,6 +194,19 @@ public sealed class NexusClientOptions
     public bool BinaryBodies { get; set; } = true;
 
     /// <summary>
+    /// How this client names itself to the server (header <c>X-NexusMQ-Client</c>), shown next to its key in
+    /// <c>nexusmq consumers</c> and the dashboard, so you can tell which app and machine a consumer is.
+    /// Default: the app's name and the machine name ("OrderApi@WEB-01"). Set to "" to send nothing.
+    /// </summary>
+    public string? ClientName { get; set; } = DefaultClientName();
+
+    internal static string DefaultClientName()
+    {
+        try { return $"{System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name ?? "app"}@{Environment.MachineName}"; }
+        catch { return "app"; }
+    }
+
+    /// <summary>
     /// Let the server this client is talking to answer read-only calls (stats, topology, metrics, peek) from its own copy,
     /// even if it is a cluster follower or a standby: sends <c>?stale=true</c>. Use it for dashboards and monitoring, so they
     /// don't all load the leader. The answer can lag the leader a little; locked counts and enqueue/complete totals are only
@@ -364,4 +377,50 @@ public sealed class NexusDeadLetterGroupResult
     public int SkippedLocked { get; set; }
     public int Failed { get; set; }
     public string? FirstError { get; set; }
+}
+
+/// <summary>One consumer of an entity, as the server sees it (see <see cref="NexusAdminClient.GetConsumersAsync"/>).</summary>
+public sealed class NexusConsumer
+{
+    public string Entity { get; set; } = "";
+    /// <summary>"push" (WebSocket subscription, e.g. a processor) or "pull" (HTTP receives).</summary>
+    public string Kind { get; set; } = "";
+    /// <summary>The access key it uses.</summary>
+    public string Key { get; set; } = "";
+    /// <summary>The client's <see cref="NexusClientOptions.ClientName"/>, if it sent one.</summary>
+    public string? Client { get; set; }
+    public string? RemoteIp { get; set; }
+    public string Mode { get; set; } = "";
+    public int? Prefetch { get; set; }
+    /// <summary>Push: messages it holds now (delivered, not yet settled).</summary>
+    public int? InFlight { get; set; }
+    public bool Sessions { get; set; }
+    public string? SessionId { get; set; }
+    public DateTimeOffset SinceUtc { get; set; }
+    public DateTimeOffset LastActivityUtc { get; set; }
+    public long Delivered { get; set; }
+    /// <summary>Pull: receive calls waiting for messages now.</summary>
+    public int Waiting { get; set; }
+}
+
+/// <summary>An entity's waiting messages and how many consumers it has.</summary>
+public sealed class NexusEntityConsumers
+{
+    public string Entity { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public int Active { get; set; }
+    public int Push { get; set; }
+    public int Pull { get; set; }
+    public int Consumers { get; set; }
+}
+
+public sealed class NexusConsumersReport
+{
+    /// <summary>HTTP receivers count as consumers for this long after their last receive.</summary>
+    public double WindowSeconds { get; set; }
+    public List<NexusConsumer> Consumers { get; set; } = [];
+    public List<NexusEntityConsumers> Entities { get; set; } = [];
+
+    /// <summary>Entities with messages waiting and nobody consuming them.</summary>
+    public IEnumerable<NexusEntityConsumers> Unconsumed => Entities.Where(e => e.Active > 0 && e.Consumers == 0);
 }

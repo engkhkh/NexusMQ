@@ -72,6 +72,24 @@ internal static class Out
             Table(["FILE", "SIZE", "TAKEN"], s.Files.Select(f => new[] { f.Name, $"{f.Bytes / 1024.0:N0} KB", f.CreatedUtc.ToLocalTime().ToString("g") }));
     }
 
+    public static void Consumers(NexusConsumersReport r)
+    {
+        if (r.Consumers.Count == 0) Console.WriteLine("No consumers.");
+        else
+            Table(["ENTITY", "VIA", "KEY", "CLIENT", "FROM", "PREFETCH", "IN FLIGHT", "DELIVERED", "LAST"], r.Consumers.Select(c => new[]
+            {
+                c.Entity + (c.SessionId is { } s ? $" [{Cut(s, 20)}]" : ""), c.Kind + (c.Mode == "ReceiveAndDelete" ? " (r&d)" : ""),
+                Cut(c.Key, 20), Cut(c.Client ?? "-", 30), c.RemoteIp ?? "-",
+                c.Prefetch?.ToString() ?? "-", c.InFlight?.ToString() ?? (c.Waiting > 0 ? "waiting" : "-"), c.Delivered.ToString(),
+                Ago(c.LastActivityUtc) + " ago"
+            }));
+        var idle = r.Unconsumed.ToList();
+        if (idle.Count == 0) return;
+        Console.WriteLine();
+        Console.WriteLine($"Waiting with no consumer (none connected or receiving in the last {(r.WindowSeconds >= 60 ? $"{r.WindowSeconds / 60:0.#} min" : $"{r.WindowSeconds:0} s")}):");
+        foreach (var e in idle) Console.WriteLine($"  {e.Entity}: {e.Active} message(s)");
+    }
+
     public static void DeadLetterGroups(string entity, List<NexusDeadLetterGroup> groups)
     {
         if (groups.Count == 0) { Console.WriteLine($"{entity}: no dead letters."); return; }
@@ -180,6 +198,7 @@ internal static class Help
           nexusmq receive <entity> [--max 1] [--wait 5] [--abandon | --deadletter]   lock, print, complete
           nexusmq listen <entity> [--abandon | --delete]                 stream until Ctrl+C
           nexusmq purge <entity>              nexusmq resubmit <entity>  (move all dead letters back)
+          nexusmq consumers [entity]          who consumes what (push and recent pulls), and what waits unconsumed
           nexusmq deadletters <entity>        dead letters grouped by reason and error
           nexusmq deadletters <entity> resend|delete <group id> [--dry-run] [--all]
           nexusmq resend <entity> <seq> [--to destination] [--move | --copy]   send one message again

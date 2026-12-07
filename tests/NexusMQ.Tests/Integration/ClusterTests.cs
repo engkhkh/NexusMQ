@@ -522,6 +522,37 @@ public sealed class ClusterTests : IDisposable
     }
 
     [Fact]
+    public async Task Consumers_are_listed_by_the_leader_and_follow_it_to_a_new_one()
+    {
+        using var client = new NexusClient(AllUrls, "master", new NexusClientOptions { ClientName = "cluster-worker" });
+        await client.Admin.CreateQueueAsync("consumed");
+        await using var p = client.CreateProcessor("consumed");
+        p.ProcessMessageAsync += _ => Task.CompletedTask;
+        p.ProcessErrorAsync += _ => Task.CompletedTask;
+        await p.StartProcessingAsync();
+
+        async Task<NexusConsumersReport?> WaitForWorker()
+        {
+            var until = DateTime.UtcNow.AddSeconds(20);
+            while (DateTime.UtcNow < until)
+            {
+                try
+                {
+                    var r = await client.Admin.GetConsumersAsync("consumed");
+                    if (r.Consumers.Any(c => c.Client == "cluster-worker" && c.Kind == "push")) return r;
+                }
+                catch (NexusClientException) { }
+                await Task.Delay(200);
+            }
+            return null;
+        }
+
+        Assert.NotNull(await WaitForWorker());
+        Kill(await LeaderId());
+        Assert.NotNull(await WaitForWorker()); // the processor reconnected to the new leader, which lists it
+    }
+
+    [Fact]
     public async Task Restarted_node_catches_up()
     {
         var leader = await LeaderId();

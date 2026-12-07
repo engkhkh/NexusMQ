@@ -73,6 +73,19 @@ groups:
           description: "{{ $value | humanize }} in the last 10 minutes. Look at the dead-letter queue in the dashboard."
           runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqdeadletters"
 
+      - alert: NexusMQNoConsumers
+        # Messages wait and nobody consumes them. Only servers that report consumers (1.29+, the leader / primary) count:
+        # the "== 0" needs the consumers series to exist, so older servers never fire this.
+        expr: |
+          (sum by (entity) (nexusmq_entity_active_messages{copy!="true"}) > 0)
+            and on (entity) (sum by (entity) (nexusmq_entity_consumers) == 0)
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.entity }} has {{ $value }} message(s) waiting and no consumer"
+          description: "Nobody has consumed {{ $labels.entity }} for 10 minutes. Start or check the app that processes it (nexusmq consumers)."
+          runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqnoconsumers"
+
       - alert: NexusMQBackupTooOld
         # Only where scheduled backups are on (NexusMQ:Backup:Every): the newest backup on any server is over two intervals old.
         expr: (time() - max(nexusmq_backup_last_success_timestamp_seconds)) > 2 * max(nexusmq_backup_interval_seconds)

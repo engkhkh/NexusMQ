@@ -163,6 +163,11 @@ public sealed class NexusServerOptions
     /// <summary>Scheduled backups to a folder on this server (<c>NexusMQ:Backup:Every</c>, <c>Folder</c>, <c>Keep</c>). Off by default.</summary>
     public NexusBackupOptions Backup { get; set; } = new();
     /// <summary>
+    /// How long an HTTP receiver (a pull consumer) still counts as a consumer after its last receive call (default 2 minutes).
+    /// WebSocket subscribers count while connected. Shown by <c>GET /api/consumers</c>, metrics and the doctor.
+    /// </summary>
+    public TimeSpan ConsumerActivityWindow { get; set; } = TimeSpan.FromMinutes(2);
+    /// <summary>
     /// Export traces of sends and deliveries (and of requests from traced clients) to an OTLP endpoint such as Jaeger:
     /// <c>NexusMQ:Tracing:OtlpEndpoint</c> (or <c>OTEL_EXPORTER_OTLP_ENDPOINT</c>). Off when not set.
     /// </summary>

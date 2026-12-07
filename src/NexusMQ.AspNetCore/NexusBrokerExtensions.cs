@@ -71,6 +71,7 @@ public static class NexusBrokerExtensions
             return new NexusAuditLog(opts.Durable ? Path.Combine(DataDirectory(sp, opts), "audit.log") : null);
         });
         services.AddSingleton<NexusAlertInbox>();
+        services.AddSingleton(sp => sp.GetRequiredService<NexusNode>().Consumers);
         return services;
     }
 
@@ -194,6 +195,7 @@ public static class NexusBrokerExtensions
                     auth.CheckRate(caller);
                 }
                 var actor = auth.Actor(caller); // before the call: creating the first key changes "open" to "secured"
+                http.Items[ActorItem] = actor;
                 var result = await next(ctx);
                 // Cluster: answer only once a majority has the changes this request made.
                 if (writes is { Index: > 0 } && !await node.Raft!.WaitCommittedAsync(writes.Index, writes.Term, node.CommitTimeout, http.RequestAborted))
@@ -384,7 +386,13 @@ public static class NexusBrokerExtensions
         api.MapPost("/receive/{**path}", async (Broker b, IOptions<NexusServerOptions> opts, HttpContext ctx,
             string path, int? max, int? wait, string? mode) =>
         {
-            var received = await b.ReceiveAsync(path, Math.Clamp(max ?? 1, 1, 1000), Wait(wait, opts), ParseMode(mode), ctx.RequestAborted);
+            var pull = BeginPull(ctx, path, mode);
+            IReadOnlyList<ReceivedMessage> received = [];
+            try
+            {
+                received = await b.ReceiveAsync(path, Math.Clamp(max ?? 1, 1, 1000), Wait(wait, opts), ParseMode(mode), ctx.RequestAborted);
+            }
+            finally { pull.End(received.Count); }
             foreach (var r in received) NexusServerTracing.Delivered(path, r, "pull");
             return received.Select(MessageResponse.From).ToList();
         });
@@ -428,6 +436,10 @@ public static class NexusBrokerExtensions
             b.CancelScheduled(queue, sequenceNumber) ? Results.NoContent() : Results.NotFound());
 
         api.MapPost("/resubmit/{**path}", (Broker b, string path) => new { resubmitted = b.ResubmitDeadLetters(path) });
+
+        // Who consumes what (push subscriptions and recent HTTP receivers), with each entity's waiting messages.
+        api.MapGet("/consumers", (Broker b, NexusConsumerRegistry c) => c.Report(b));
+        api.MapGet("/consumers/{**path}", (Broker b, NexusConsumerRegistry c, string path) => c.Report(b, path));
 
         // Dead-letter insight: dead letters grouped by reason and error pattern; resend or delete a whole group.
         // ?upTo= keeps messages that failed after you looked; ?dryRun=true only counts.
@@ -497,6 +509,24 @@ public static class NexusBrokerExtensions
 
     // ------------------------------------------------------------------ sessions
 
+    internal const string ActorItem = "nexusmq.actor";
+
+    /// <summary>What a client calls itself (X-NexusMQ-Client header or ?client=), cut to 100 characters.</summary>
+    internal static string? ClientName(HttpContext http)
+    {
+        string? v = http.Request.Headers["X-NexusMQ-Client"].FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(v)) v = http.Request.Query["client"].FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(v)) return null;
+        try { v = Uri.UnescapeDataString(v); } catch (UriFormatException) { } // clients escape it (headers are ASCII)
+        v = new string(v.Where(c => !char.IsControl(c)).ToArray()).Trim();
+        return v.Length > 100 ? v[..100] : v;
+    }
+
+    private static NexusConsumerRegistry.PullScope BeginPull(HttpContext http, string path, string? mode) =>
+        http.RequestServices.GetRequiredService<NexusConsumerRegistry>().BeginPull(path,
+            http.Items[ActorItem] as string ?? "unknown", ClientName(http), http.Connection.RemoteIpAddress?.ToString(),
+            ParseMode(mode).ToString());
+
     private static void MapSessions(RouteGroupBuilder api)
     {
         // Lock a session: a specific one (?sessionId=) or the next available one. 204 when none arrived within `wait`.
@@ -510,8 +540,14 @@ public static class NexusBrokerExtensions
         api.MapPost("/sessions/receive/{**path}", async (Broker b, IOptions<NexusServerOptions> opts, HttpContext ctx,
             string path, string sessionId, Guid token, int? max, int? wait, string? mode) =>
         {
-            var received = await b.ReceiveFromSessionAsync(path, sessionId, token, Math.Clamp(max ?? 1, 1, 1000),
-                Wait(wait, opts), ParseMode(mode), ctx.RequestAborted);
+            var pull = BeginPull(ctx, path, mode);
+            IReadOnlyList<ReceivedMessage> received = [];
+            try
+            {
+                received = await b.ReceiveFromSessionAsync(path, sessionId, token, Math.Clamp(max ?? 1, 1, 1000),
+                    Wait(wait, opts), ParseMode(mode), ctx.RequestAborted);
+            }
+            finally { pull.End(received.Count); }
             return received.Select(MessageResponse.From).ToList();
         });
 

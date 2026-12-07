@@ -18,6 +18,7 @@ Commands below use `nexusmq --url <all servers> --key <key>`, shortened to `nexu
 | NexusMQFollowerOutOfContact | warning | [Follower out of contact](#nexusmqfolloweroutofcontact) |
 | NexusMQFrequentElections | warning | [Frequent elections](#nexusmqfrequentelections) |
 | NexusMQDeadLetters | info | [Dead letters](#nexusmqdeadletters) |
+| NexusMQNoConsumers | warning (doctor: info) | [No consumers](#nexusmqnoconsumers) |
 | NexusMQBackupTooOld | warning | [Backups too old](#nexusmqbackuptooold) |
 | doctor only | | [Open broker](#open-broker), [Plain HTTP](#plain-http), [Clocks](#clocks), [Mixed versions](#mixed-versions), [Even number of voters](#even-number-of-voters), [Server not checked](#server-not-checked), [Key rejected](#key-rejected), [Standby](#standby) |
 
@@ -128,6 +129,23 @@ deployment points at that deployment. `nexusmq … peek 'orders/$deadletter'` sh
 group when the command looked are touched, so new failures after a bad fix stay for you to see. Remove a group of messages you
 do not want with `deadletters orders delete <group>`. `resubmit orders` (all) and `resend 'orders/$deadletter' <seq>` (one)
 still work.
+
+## NexusMQNoConsumers
+
+**Means:** an entity has had messages waiting for 10 minutes and nothing consuming it: no WebSocket subscriber (a processor or
+`AddNexusMQHandler`) and no HTTP receive in the last 2 minutes (`NexusMQ:ConsumerActivityWindow`). The messages are safe but
+nobody processes them; with a time-to-live they will expire into the dead-letter queue.
+
+**Check:** `nexusmq … consumers` lists every consumer with its key, client (`app@machine`), address, prefetch, messages in
+flight and last activity, then the entities that wait with none. The dashboard has the same in its **Consumers** column and panel.
+- The app that should consume it is not running, or crashes on start: look at its log.
+- It runs but cannot connect: wrong URL, or its key was rotated, deleted or lacks Listen on this entity (the audit log shows
+  `denied` entries for it: `nexusmq … audit --result denied`).
+- It consumes a different path (a typo, or `topic` instead of `topic/subscriptions/name`).
+- A subscription nobody reads any more: delete it, or it keeps collecting copies of every message.
+
+**Fix:** start or fix the consumer. Messages that are waiting are delivered as soon as it connects. If the entity is no longer
+used, delete it (`nexusmq … delete queue <name>`).
 
 ## NexusMQBackupTooOld
 

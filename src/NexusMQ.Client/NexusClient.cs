@@ -91,6 +91,8 @@ public sealed class NexusClient : IAsyncDisposable, IDisposable
         Options = options ?? new NexusClientOptions();
         _endpoints.AddRange(http.BaseAddress is { } b ? [b] : throw new ArgumentException("The HttpClient needs a BaseAddress."));
         if (!string.IsNullOrEmpty(apiKey)) Http.DefaultRequestHeaders.Add("X-Api-Key", apiKey);
+        if (!string.IsNullOrEmpty(Options.ClientName) && !Http.DefaultRequestHeaders.Contains("X-NexusMQ-Client"))
+            Http.DefaultRequestHeaders.TryAddWithoutValidation("X-NexusMQ-Client", Uri.EscapeDataString(Options.ClientName));
         Admin = new NexusAdminClient(this);
     }
 

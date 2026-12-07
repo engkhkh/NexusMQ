@@ -414,7 +414,7 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
 - `docker-compose.cluster.yml` gains Prometheus (`prometheus-cluster.yml`: all servers, Monitor key, `stale=true`, alert rules) and
   Grafana (new "NexusMQ cluster" dashboard as home). The single-server dashboard's gauges now select `copy!="true"`, so it is
   right in a cluster too (it would have counted each queue three times).
-- Eight alerts with `promtool` unit tests for each (firing and not firing).
+- Eight alerts (now ten) with `promtool` unit tests for each (firing and not firing).
 - Found while checking against real servers: without `stale=true` Prometheus gets 503 from followers and marks them down.
 - No Docker or Prometheus in the build sandbox (release downloads and the Go module mirror are blocked), so locally the real
   servers' `/api/metrics` were parsed with the official Prometheus Python parser and every metric the dashboards and alerts use was
@@ -564,6 +564,29 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   Manage on another entity is refused), audit and metrics; a cluster where the leader is killed before and after a group resend;
   CLI regression. 322 tests.
 
+## Consumer insight (Phase 31, 1.29)
+- `NexusConsumerRegistry` (AspNetCore, one per server on `NexusNode.Consumers`): WebSocket subscriptions are registered on
+  subscribe and removed on unsubscribe or disconnect, with key (the audit log's actor), client name, address, mode, prefetch,
+  sessions and the session held now, messages in flight (the subscription's unsettled count) and messages delivered. HTTP receives
+  (`/receive`, `/sessions/receive`) count per (entity, key, client, address, mode) while a receive waits and for
+  `NexusMQ:ConsumerActivityWindow` (default 2 minutes; long-polls wait up to 60 s) after the last one; a quiet spell longer than
+  the window starts a new run. At most 5,000 pull entries, oldest dropped. Entity paths compare case-insensitively.
+- Clients name themselves: `NexusClientOptions.ClientName` (default `app@machine`, `""` for none), sent as `X-NexusMQ-Client`
+  (escaped) on HTTP and on the WebSocket upgrade (`?client=` works too); the server keeps 100 characters.
+- `GET /api/consumers` (broker-wide Monitor) and `GET /api/consumers/{**path}` (Monitor on that entity): the consumers plus every
+  entity's waiting messages and push/pull counts. Leader / primary only (consumers connect there); 404 for an unknown entity.
+- Metrics: `nexusmq_entity_consumers{entity,kind,via="push|pull"}` for every entity, 0 included, on the server that has the broker.
+  Alert `NexusMQNoConsumers` (warning, 10 minutes): waiting messages and a consumer count of 0; it needs the consumer series, so
+  servers before 1.29 never fire it. promtool tests (fires; not with a consumer, not without the series, not for a follower's copy,
+  not for an empty queue). Runbook section.
+- Doctor: an info finding per entity with messages waiting and no consumer. CLI `nexusmq consumers [entity] [--json]`. Dashboard:
+  a Consumers column (a red 0 when messages wait) and a Consumers panel. Client `GetConsumersAsync`, `NexusConsumersReport.Unconsumed`.
+- Tests: the registry (push lifetime, pull window, runs, counts, case, report, metric with and without a registry, cap); a real
+  server with a processor holding 3 messages (key, escaped client name, prefetch, in flight, delivered, metric, gone after stop), a
+  receiver counted while it waits and for the window after, scoped Monitor rights, 404 and the doctor (each fails when its tracking
+  is removed); a cluster where the processor is listed by the new leader after the old one is killed; CLI regression with a
+  listening CLI. 331 tests.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -610,7 +633,9 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
 - **Phase 29 (done)**: message priorities (`MaxPriority`, `Priority`), sessions and the cluster included.
 - **Phase 30 (done)**: dead-letter insight: dead letters grouped by reason and error in the API, CLI and dashboard; resend or
   delete a whole group (with a dry run and `upTo`); dead letters by reason in the metrics.
-- **Phase 31 (next)**: consumer insight: which consumers are connected to each entity (push connections and recent pulls), their
-  key, prefetch, messages in flight and last activity, in the API, CLI (`nexusmq consumers`), dashboard and doctor, plus an alert
-  for a queue that has messages but no consumers.
+- **Phase 31 (done)**: consumer insight: who consumes each entity (push and recent pulls) with key, client name, prefetch, in
+  flight and last activity, in the API, CLI, dashboard, metrics and doctor; alert `NexusMQNoConsumers`.
+- **Phase 32 (next)**: queue limits and back-pressure: per-entity size limits in bytes as well as messages, an overflow policy
+  (reject new, or drop/dead-letter the oldest, like RabbitMQ's `x-overflow`), the fill level in stats, metrics, dashboard and
+  doctor, and an alert before a queue is full.
 - **Later**: a published benchmark on proper hardware.

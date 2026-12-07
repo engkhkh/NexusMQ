@@ -37,6 +37,8 @@ internal sealed class NexusPushConnection : IAsyncDisposable
             candidate.Options.CollectHttpResponseDetails = true; // to read the leader hint when a follower refuses us
             candidate.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
             if (!string.IsNullOrEmpty(client.ApiKey)) candidate.Options.SetRequestHeader("X-Api-Key", client.ApiKey);
+            if (!string.IsNullOrEmpty(client.Options.ClientName))
+                candidate.Options.SetRequestHeader("X-NexusMQ-Client", Uri.EscapeDataString(client.Options.ClientName));
             try
             {
                 // Through the client's invoker: certificate settings live there, and it races IPv6/IPv4 addresses.

@@ -199,6 +199,12 @@ older servers too: a server before 1.12 refuses the binary send once and the cli
   (`docs/CLUSTER.md`). Alerts also show on every NexusMQ dashboard: `await client.Admin.GetAlertsAsync(firingOnly: true)`.
 - Health check of the whole deployment: `nexusmq --url <all servers> --key <key> doctor`, or from code
   `var report = await NexusDoctor.CheckAsync([urls], key);` (findings with a fix and a `docs/RUNBOOK.md` link each).
+- **Who consumes what:** `nexusmq consumers [entity]` (or `await client.Admin.GetConsumersAsync()`, or the dashboard's
+  **Consumers** column and panel) lists every consumer: processors and handlers (push, while connected) and receivers (pull, while
+  waiting in a receive or for 2 minutes after one: `NexusMQ:ConsumerActivityWindow`), with key, client name, address, prefetch,
+  messages in flight, messages delivered and last activity; then the entities whose messages wait with no consumer. Name your apps
+  so they are easy to tell apart: `new NexusClientOptions { ClientName = "billing-worker" }` (default: `app@machine`). Monitor
+  right needed. Prometheus: `nexusmq_entity_consumers{entity,via="push|pull"}`; alert `NexusMQNoConsumers`; the doctor reports it too.
 - A monitoring app that should not load the leader: `new NexusClientOptions { StaleReads = true }` and the URL of a follower; stats,
   topology and peek are then answered by that server (locked counts and totals are only on the leader).
 - OpenTelemetry: `builder.Services.AddOpenTelemetry().WithMetrics(m => m.AddMeter("NexusMQ"))` in the app that hosts the broker.

@@ -66,8 +66,15 @@
       <h2>Entities</h2>
       <div id="staleNote" class="muted" style="display:none;margin:0 0 8px"></div>
       <table>
-        <thead><tr><th>Path</th><th>Kind</th><th class="num">Active</th><th class="num">Locked</th><th class="num">Scheduled</th><th class="num">Deferred</th><th class="num">Dead-letter</th><th class="num">Sessions</th><th class="num">In/s</th><th class="num">Out/s</th><th class="num">Enqueued</th><th></th></tr></thead>
+        <thead><tr><th>Path</th><th>Kind</th><th class="num">Active</th><th class="num">Locked</th><th class="num">Scheduled</th><th class="num">Deferred</th><th class="num">Dead-letter</th><th class="num">Sessions</th><th class="num" title="Consumers: push subscriptions + recent HTTP receivers">Consumers</th><th class="num">In/s</th><th class="num">Out/s</th><th class="num">Enqueued</th><th></th></tr></thead>
         <tbody id="stats"></tbody>
+      </table>
+    </section>
+    <section id="consumersSection" style="display:none">
+      <h2>Consumers</h2>
+      <table>
+        <thead><tr><th>Entity</th><th>Via</th><th>Key</th><th>Client</th><th>From</th><th class="num">Prefetch</th><th class="num">In flight</th><th class="num">Delivered</th><th>Last</th></tr></thead>
+        <tbody id="consumers"></tbody>
       </table>
     </section>
     <section>
@@ -166,6 +173,18 @@ function computeRates(stats) {
 }
 function rate(s, k) { const r = rates[s.path]; return r ? (r[k] >= 10 ? Math.round(r[k]) : r[k].toFixed(1)) : '–'; }
 // On a follower or standby (serving = false) the tables are read from that server's own copy (?stale=true).
+// Consumers (leader / primary only; a key without broker-wide Monitor gets 403 and the column shows "–").
+async function loadConsumers() {
+  let r;
+  try { r = await call('GET', '/api/consumers'); } catch { $('consumersSection').style.display = 'none'; return null; }
+  $('consumersSection').style.display = r.consumers.length ? '' : 'none';
+  $('consumers').innerHTML = r.consumers.map(c => `<tr><td>${esc(c.entity)}${c.sessionId ? ` <span class="tag" title="session">${esc(c.sessionId)}</span>` : ''}</td>
+    <td><span class="tag">${c.kind}</span>${c.mode === 'ReceiveAndDelete' ? ' <span class="tag" title="receive and delete">r&amp;d</span>' : ''}</td>
+    <td>${esc(c.key)}</td><td>${esc(c.client || '–')}</td><td>${esc(c.remoteIp || '–')}</td>
+    <td class="num">${c.prefetch ?? '–'}</td><td class="num">${c.inFlight ?? (c.waiting ? 'waiting' : '–')}</td><td class="num">${c.delivered}</td>
+    <td title="since ${esc(new Date(c.sinceUtc).toLocaleString())}">${ago(c.lastActivityUtc)} ago</td></tr>`).join('');
+  return r;
+}
 async function refresh() {
   try {
     const q = serving ? '' : '?stale=true';
@@ -174,13 +193,17 @@ async function refresh() {
     if (!serving && !stale) { setServing(true); return; } // this server leads now
     const topo = await call('GET', '/api/topology' + q);
     if (stale) showStale(contact); else computeRates(stats);
+    const cons = stale ? null : await loadConsumers();
+    const consOf = s => { const e = cons?.entities.find(x => x.entity.toLowerCase() === s.path.toLowerCase()); return e ? e.push + e.pull : null; };
+    const consCell = s => { if (stale || !cons) return dash; const n = consOf(s);
+      return n === null ? '–' : n === 0 && s.active > 0 ? `<span class="dl" title="Messages wait and nobody consumes them">0</span>` : String(n); };
     const dash = '<span class="muted" title="Known only to the leader">—</span>';
     $('stats').innerHTML = stats.map(s => `<tr><td>${s.path}</td><td><span class="tag">${s.kind}</span></td>
       <td class="num">${s.active}</td><td class="num">${stale ? dash : s.locked}</td><td class="num">${s.scheduled}</td><td class="num">${s.deferred}</td>
-      <td class="num ${s.deadLetter ? 'dl' : ''}">${s.deadLetter}</td><td class="num">${stale ? dash : s.lockedSessions}</td><td class="num">${stale ? dash : rate(s, 'in')}</td><td class="num">${stale ? dash : rate(s, 'out')}</td><td class="num">${stale ? dash : s.totalEnqueued}</td>
+      <td class="num ${s.deadLetter ? 'dl' : ''}">${s.deadLetter}</td><td class="num">${stale ? dash : s.lockedSessions}</td><td class="num">${consCell(s)}</td><td class="num">${stale ? dash : rate(s, 'in')}</td><td class="num">${stale ? dash : rate(s, 'out')}</td><td class="num">${stale ? dash : s.totalEnqueued}</td>
       <td><button class="ghost" onclick="peek('${s.path}')">peek</button> <button class="ghost" onclick="peek('${s.path}/$deadletter')">DLQ</button>
       ${stale ? '' : `<button class="ghost" onclick="resubmit('${s.path}')">resubmit DLQ</button> <button class="ghost" onclick="purge('${s.path}')">purge</button>`}</td></tr>`).join('')
-      || '<tr><td colspan="12" style="color:var(--muted)">No queues or subscriptions yet.</td></tr>';
+      || '<tr><td colspan="13" style="color:var(--muted)">No queues or subscriptions yet.</td></tr>';
     $('exchanges').innerHTML = topo.exchanges.map(e => `<tr><td>${e.name}</td><td><span class="tag">${e.type}</span></td><td>${
       topo.bindings.filter(b => b.exchange.toLowerCase() === e.name.toLowerCase()).map(b => `${b.routingKey || '∅'} → ${b.destination}`).join('<br>') || '—'}</td></tr>`).join('')
       || '<tr><td colspan="3" style="color:var(--muted)">No exchanges yet.</td></tr>';

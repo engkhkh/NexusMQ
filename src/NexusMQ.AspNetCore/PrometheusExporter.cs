@@ -28,7 +28,7 @@ public static class PrometheusExporter
         ("nexusmq_entity_locked_sessions", "Sessions locked by receivers.", s => s.LockedSessions),
     ];
 
-    public static string Render(Broker broker)
+    public static string Render(Broker broker, NexusConsumerRegistry? consumers = null)
     {
         var sb = new StringBuilder();
         var totals = broker.Metrics.Totals;
@@ -55,6 +55,21 @@ public static class PrometheusExporter
             foreach (var s in stats)
                 sb.Append(name).Append("{entity=\"").Append(Escape(s.Path)).Append("\",kind=\"").Append(s.Kind).Append("\"} ")
                   .Line(pick(s).ToString(CultureInfo.InvariantCulture));
+        }
+        if (consumers is not null)
+        {
+            // Every entity, 0 included, so "messages waiting and no consumer" can be an alert.
+            const string name = "nexusmq_entity_consumers";
+            var counts = consumers.Counts();
+            sb.Append("# HELP ").Append(name).Line(" Consumers of the entity on this server: WebSocket subscriptions (push) and recent HTTP receivers (pull).");
+            sb.Append("# TYPE ").Append(name).Line(" gauge");
+            foreach (var s in stats)
+            {
+                counts.TryGetValue(s.Path.Trim('/'), out var n);
+                foreach (var (mode, v) in new[] { ("push", n.Push), ("pull", n.Pull) })
+                    sb.Append(name).Append("{entity=\"").Append(Escape(s.Path)).Append("\",kind=\"").Append(s.Kind).Append("\",via=\"").Append(mode).Append("\"} ")
+                      .Line(v.ToString(CultureInfo.InvariantCulture));
+            }
         }
         return sb.ToString();
     }

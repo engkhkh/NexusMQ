@@ -36,6 +36,8 @@ public sealed class DoctorServer
     public List<NexusEntityStats>? Stats { get; set; }
     /// <summary>Its scheduled backups (null: a server before 1.25).</summary>
     public NexusBackupStatus? Backup { get; set; }
+    /// <summary>Its consumers (only the leader / primary knows them; null elsewhere and before 1.29).</summary>
+    public NexusConsumersReport? Consumers { get; set; }
 
     internal JsonElement? Cluster => Status is { } s && s.TryGetProperty("cluster", out var c) && c.ValueKind == JsonValueKind.Object ? c : null;
     internal string? NodeId => Cluster is { } c ? Str(c, "nodeId") : null;
@@ -150,6 +152,9 @@ public static class NexusDoctor
             using var stats = await http.SendAsync(Get("api/stats?stale=true"), ct).ConfigureAwait(false);
             if (stats.IsSuccessStatusCode)
                 s.Stats = await stats.Content.ReadFromJsonAsync<List<NexusEntityStats>>(NexusJson.Options, ct).ConfigureAwait(false);
+            using var consumers = await http.SendAsync(Get("api/consumers"), ct).ConfigureAwait(false);
+            if (consumers.IsSuccessStatusCode)
+                s.Consumers = await consumers.Content.ReadFromJsonAsync<NexusConsumersReport>(NexusJson.Options, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException && !ct.IsCancellationRequested) { }
         return s;
@@ -225,6 +230,15 @@ public static class NexusDoctor
                 a.RunbookUrl ?? Rb(a.Name.ToLowerInvariant())));
 
         Backups(f, up, DateTimeOffset.UtcNow);
+
+        // Messages waiting with nobody to take them (only the server clients use knows its consumers)
+        if (up.Select(s => s.Consumers).FirstOrDefault(c => c is not null) is { } cons)
+        {
+            var window = Age(TimeSpan.FromSeconds(cons.WindowSeconds));
+            foreach (var e in cons.Unconsumed)
+                f.Add(new(DoctorSeverity.Info, "consumers", $"{e.Entity} has {e.Active} message(s) waiting and no consumer (none connected or receiving in the last {window})",
+                    $"Start the app that processes {e.Entity}, or check its log and key (nexusmq consumers {e.Entity}).", Rb("nexusmqnoconsumers")));
+        }
 
         // Dead letters (the leader's or primary's numbers; a follower's copy otherwise)
         var stats = up.OrderBy(s => s.RaftRole == "Leader" || s.Role == "Primary" && s.Cluster is null ? 0 : 1).Select(s => s.Stats).FirstOrDefault(x => x is not null);

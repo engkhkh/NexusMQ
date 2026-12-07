@@ -204,6 +204,7 @@ Send an order again and open http://localhost:16686: one trace holds `POST /orde
 dotnet tool install -g NexusMQ.Cli --add-source E:\projects-claude\NexusMQ\nupkg
 nexusmq --key change-me stats
 nexusmq --key change-me peek "orders/$deadletter"
+nexusmq --key change-me consumers                     # who consumes what (your OrderApi shows as OrderApi@<your PC>)
 nexusmq --key change-me deadletters orders            # grouped by reason and error
 nexusmq --key change-me deadletters orders resend <group> --dry-run
 nexusmq --key change-me doctor
