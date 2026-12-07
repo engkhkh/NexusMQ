@@ -118,11 +118,16 @@ dropping packets? Is a server's CPU starved so heartbeats arrive late?
 **Means:** messages were moved to a dead-letter queue in the last 10 minutes: a consumer abandoned them too many times
 (`MaxDeliveryCount`), they expired, or a consumer dead-lettered them on purpose.
 
-**Check:** `nexusmq … peek 'orders/$deadletter'` (or the dashboard's **DLQ** button) shows each message's
-`deadLetterReason` and `deadLetterErrorDescription`.
+**Check:** `nexusmq … deadletters orders` (or the dashboard's **DLQ** button) groups the dead letters by reason and error
+(ids and numbers ignored), with a count and when each group started and last grew. A group that started at the time of a
+deployment points at that deployment. `nexusmq … peek 'orders/$deadletter'` shows single messages.
+`nexusmq_messages_deadlettered_by_reason_total` shows which reason is growing.
 
-**Fix:** fix the consumer or the message, then send them back: `nexusmq … resubmit orders` (all) or
-`nexusmq … resend 'orders/$deadletter' <seq>` (one). Remove ones you do not want with `delete-message`.
+**Fix:** fix the consumer or the message, then send a group back:
+`nexusmq … deadletters orders resend <group> --dry-run` (count), then without `--dry-run`. Only messages that were in the
+group when the command looked are touched, so new failures after a bad fix stay for you to see. Remove a group of messages you
+do not want with `deadletters orders delete <group>`. `resubmit orders` (all) and `resend 'orders/$deadletter' <seq>` (one)
+still work.
 
 ## NexusMQBackupTooOld
 

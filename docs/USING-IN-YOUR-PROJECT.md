@@ -164,7 +164,20 @@ await sender.ScheduleMessageAsync(msg, DateTimeOffset.UtcNow.AddMinutes(5));
 msg.TimeToLive = TimeSpan.FromHours(1);
 var dlq = client.CreateReceiver("orders/$deadletter");
 await client.Admin.ResubmitDeadLettersAsync("orders");
+
+// Dead letters grouped by reason and error ("Order 17 failed" and "Order 42 failed" are one group)
+foreach (var g in await client.Admin.GetDeadLetterGroupsAsync("orders"))
+    Console.WriteLine($"{g.Id} {g.Count}x {g.Reason}: {g.ErrorPattern} (since {g.FirstUtc:t})");
+// After fixing the cause: send one group back. upTo leaves messages that fail after you looked; dryRun only counts.
+var groups = await client.Admin.GetDeadLetterGroupsAsync("orders");
+var g0 = groups[0];
+var check = await client.Admin.ResendDeadLetterGroupAsync("orders", g0.Id, g0.MaxSequenceNumber, dryRun: true);
+await client.Admin.ResendDeadLetterGroupAsync("orders", g0.Id, g0.MaxSequenceNumber);   // or DeleteDeadLetterGroupAsync
 ```
+
+Reading groups needs **Listen** on the entity; resending or deleting a group needs **Manage** (and is audited). The CLI does the
+same with `nexusmq deadletters orders` and `nexusmq deadletters orders resend <group> [--dry-run]`; the dashboard shows the groups
+above the messages when you click **DLQ**. Prometheus gets `nexusmq_messages_deadlettered_by_reason_total{entity,reason}`.
 
 ## Push vs long-polling
 Processors use WebSocket push by default. Tune them with:

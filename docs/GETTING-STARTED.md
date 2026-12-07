@@ -180,7 +180,8 @@ Dead letter: {"orderId":"A-3","customer":"Bad order","total":0}  reason: MaxDeli
 
 The API processed A-1 and A-2; A-3 failed three times (you see the exception three times in the API's log) and was moved to
 the dead-letter queue instead of blocking the others. Open the dashboard: `orders` shows 1 in the **Dead-letter** column.
-Click **DLQ** to see it, or **resubmit DLQ** after fixing the cause to send it back.
+Click **DLQ** to see it: above the messages, dead letters are grouped by reason and error, with **resend group** and
+**delete group** buttons (each first tells you how many messages it will touch). Or use **resubmit DLQ** to send them all back.
 
 The two apps share only the message shape (`OrderPlaced`). In a real solution put such records in a small shared class
 library, or let each side have its own copy (JSON is matched by property names).
@@ -203,6 +204,8 @@ Send an order again and open http://localhost:16686: one trace holds `POST /orde
 dotnet tool install -g NexusMQ.Cli --add-source E:\projects-claude\NexusMQ\nupkg
 nexusmq --key change-me stats
 nexusmq --key change-me peek "orders/$deadletter"
+nexusmq --key change-me deadletters orders            # grouped by reason and error
+nexusmq --key change-me deadletters orders resend <group> --dry-run
 nexusmq --key change-me doctor
 ```
 

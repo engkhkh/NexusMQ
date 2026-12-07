@@ -72,6 +72,21 @@ internal static class Out
             Table(["FILE", "SIZE", "TAKEN"], s.Files.Select(f => new[] { f.Name, $"{f.Bytes / 1024.0:N0} KB", f.CreatedUtc.ToLocalTime().ToString("g") }));
     }
 
+    public static void DeadLetterGroups(string entity, List<NexusDeadLetterGroup> groups)
+    {
+        if (groups.Count == 0) { Console.WriteLine($"{entity}: no dead letters."); return; }
+        Console.WriteLine($"{entity}: {groups.Sum(g => g.Count)} dead letter(s) in {groups.Count} group(s)");
+        Table(["GROUP", "COUNT", "REASON", "SINCE", "LATEST", "ERROR"], groups.Select(g => new[]
+        {
+            g.Id, g.Locked > 0 ? $"{g.Count} ({g.Locked} locked)" : g.Count.ToString(), Cut(g.Reason, 28),
+            Ago(g.FirstUtc) + " ago", Ago(g.LastUtc) + " ago", Cut(g.ErrorPattern.Length == 0 ? "-" : g.ErrorPattern, 60)
+        }));
+        Console.WriteLine();
+        Console.WriteLine($"Resend a group to where it failed: nexusmq deadletters {entity} resend <group> [--dry-run]");
+    }
+
+    private static string Cut(string s, int n) => s.Length <= n ? s : s[..(n - 1)] + "…";
+
     private static string Ago(DateTimeOffset t)
     {
         var d = DateTimeOffset.UtcNow - t;
@@ -165,6 +180,8 @@ internal static class Help
           nexusmq receive <entity> [--max 1] [--wait 5] [--abandon | --deadletter]   lock, print, complete
           nexusmq listen <entity> [--abandon | --delete]                 stream until Ctrl+C
           nexusmq purge <entity>              nexusmq resubmit <entity>  (move all dead letters back)
+          nexusmq deadletters <entity>        dead letters grouped by reason and error
+          nexusmq deadletters <entity> resend|delete <group id> [--dry-run] [--all]
           nexusmq resend <entity> <seq> [--to destination] [--move | --copy]   send one message again
                        (from a $deadletter queue the default is --move back to where it failed)
           nexusmq delete-message <entity> <seq>

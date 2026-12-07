@@ -526,6 +526,81 @@ public sealed partial class Broker : IDisposable
         return delivered;
     }
 
+    // ---------------------------------------------------------------- dead-letter insight
+
+    /// <summary>The dead-letter queue for a path: the path itself if it ends with /$deadletter, otherwise that entity's.</summary>
+    private MessageEntity DeadLetterQueueOf(string path)
+    {
+        var e = GetEntity(path);
+        return e.IsDeadLetterQueue ? e : e.DeadLetterQueue
+            ?? throw new NexusException(NexusErrorCode.BadRequest, $"'{path}' has no dead-letter queue.");
+    }
+
+    /// <summary>Dead letters of an entity grouped by reason and error pattern, largest group first.</summary>
+    public List<DeadLetterGroup> DeadLetterGroups(string path) =>
+        DeadLetterGrouping.Group(DeadLetterQueueOf(path).Peek(0, int.MaxValue));
+
+    private (MessageEntity Dlq, List<BrokerMessage> Matched) GroupMembers(string path, string groupId, long? upTo)
+    {
+        var dlq = DeadLetterQueueOf(path);
+        var matched = dlq.Peek(0, int.MaxValue)
+            .Where(m => (upTo is null || m.SequenceNumber <= upTo) && DeadLetterGrouping.Id(m) == groupId)
+            .ToList();
+        return (dlq, matched);
+    }
+
+    /// <summary>
+    /// Send every message of a dead-letter group back to the entity it failed in (as <see cref="ResendMessage"/> does for one).
+    /// Only messages with a sequence number up to <paramref name="upTo"/> are touched, so ones that fail after you looked stay
+    /// for a second look. Locked messages are skipped. With <paramref name="dryRun"/> nothing changes.
+    /// </summary>
+    public DeadLetterGroupResult ResendDeadLetterGroup(string path, string groupId, long? upTo = null, bool dryRun = false)
+    {
+        var (dlq, matched) = GroupMembers(path, groupId, upTo);
+        var locked = matched.Count(m => m.State == MessageState.Locked);
+        if (dryRun)
+            return new DeadLetterGroupResult { Id = groupId, DryRun = true, Matched = matched.Count, Done = matched.Count - locked, SkippedLocked = locked };
+        int done = 0, failed = 0, skipped = 0;
+        string? firstError = null;
+        foreach (var m in matched)
+        {
+            if (m.State == MessageState.Locked) { skipped++; continue; }
+            try
+            {
+                ResendMessage(dlq.Path, m.SequenceNumber);
+                done++;
+            }
+            catch (NexusException ex) when (ex.Code is NexusErrorCode.MessageNotFound) { /* settled meanwhile */ }
+            catch (NexusException ex) when (ex.Code is NexusErrorCode.BadRequest && ex.Message.Contains("locked")) { skipped++; }
+            catch (NexusException ex)
+            {
+                failed++;
+                firstError ??= ex.Message;
+            }
+        }
+        return new DeadLetterGroupResult { Id = groupId, DryRun = false, Matched = matched.Count, Done = done, SkippedLocked = skipped, Failed = failed, FirstError = firstError };
+    }
+
+    /// <summary>Delete every message of a dead-letter group (up to <paramref name="upTo"/>; locked ones are skipped).</summary>
+    public DeadLetterGroupResult DeleteDeadLetterGroup(string path, string groupId, long? upTo = null, bool dryRun = false)
+    {
+        var (dlq, matched) = GroupMembers(path, groupId, upTo);
+        var locked = matched.Count(m => m.State == MessageState.Locked);
+        if (dryRun)
+            return new DeadLetterGroupResult { Id = groupId, DryRun = true, Matched = matched.Count, Done = matched.Count - locked, SkippedLocked = locked };
+        int done = 0, skipped = 0;
+        foreach (var m in matched)
+        {
+            if (m.State == MessageState.Locked) { skipped++; continue; }
+            try
+            {
+                if (dlq.DeleteMessage(m.SequenceNumber)) done++;
+            }
+            catch (NexusException) { skipped++; } // locked meanwhile
+        }
+        return new DeadLetterGroupResult { Id = groupId, DryRun = false, Matched = matched.Count, Done = done, SkippedLocked = skipped };
+    }
+
     /// <summary>Move every message from a dead-letter queue back to its parent entity.</summary>
     public int ResubmitDeadLetters(string path)
     {

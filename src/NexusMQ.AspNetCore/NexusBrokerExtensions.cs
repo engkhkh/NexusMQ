@@ -428,6 +428,14 @@ public static class NexusBrokerExtensions
             b.CancelScheduled(queue, sequenceNumber) ? Results.NoContent() : Results.NotFound());
 
         api.MapPost("/resubmit/{**path}", (Broker b, string path) => new { resubmitted = b.ResubmitDeadLetters(path) });
+
+        // Dead-letter insight: dead letters grouped by reason and error pattern; resend or delete a whole group.
+        // ?upTo= keeps messages that failed after you looked; ?dryRun=true only counts.
+        api.MapGet("/deadletters/groups/{**path}", (Broker b, string path) => b.DeadLetterGroups(path));
+        api.MapPost("/deadletters/resend/{**path}", (Broker b, string path, string group, long? upTo, bool? dryRun) =>
+            b.ResendDeadLetterGroup(path, group, upTo, dryRun ?? false));
+        api.MapPost("/deadletters/delete/{**path}", (Broker b, string path, string group, long? upTo, bool? dryRun) =>
+            b.DeleteDeadLetterGroup(path, group, upTo, dryRun ?? false));
     }
 
     // ------------------------------------------------------------------ access keys

@@ -329,3 +329,39 @@ public sealed class NexusAuditEntry
 
     public override string ToString() => $"{TimeUtc.ToLocalTime():T} {Result,-8} {Actor,-20} {Action} {Target}";
 }
+
+/// <summary>
+/// Dead letters that failed the same way: same reason, and the same error once ids, numbers and times are replaced by
+/// placeholders (&lt;guid&gt;, &lt;n&gt;, &lt;time&gt;, &lt;hex&gt;).
+/// </summary>
+public sealed class NexusDeadLetterGroup
+{
+    /// <summary>Stable short id: pass it to ResendDeadLetterGroupAsync / DeleteDeadLetterGroupAsync.</summary>
+    public string Id { get; set; } = "";
+    public string Reason { get; set; } = "";
+    public string ErrorPattern { get; set; } = "";
+    /// <summary>The most recent real error description in the group.</summary>
+    public string? ExampleDescription { get; set; }
+    public List<string> Sources { get; set; } = [];
+    public int Count { get; set; }
+    /// <summary>Messages a receiver holds right now; group actions skip them.</summary>
+    public int Locked { get; set; }
+    /// <summary>When the first and the latest message of the group were dead-lettered.</summary>
+    public DateTimeOffset FirstUtc { get; set; }
+    public DateTimeOffset LastUtc { get; set; }
+    /// <summary>Pass as upTo so that messages failing after you looked are left alone.</summary>
+    public long MaxSequenceNumber { get; set; }
+    public List<long> SampleSequenceNumbers { get; set; } = [];
+}
+
+/// <summary>What a group resend or delete did (with a dry run: would do).</summary>
+public sealed class NexusDeadLetterGroupResult
+{
+    public string Id { get; set; } = "";
+    public bool DryRun { get; set; }
+    public int Matched { get; set; }
+    public int Done { get; set; }
+    public int SkippedLocked { get; set; }
+    public int Failed { get; set; }
+    public string? FirstError { get; set; }
+}

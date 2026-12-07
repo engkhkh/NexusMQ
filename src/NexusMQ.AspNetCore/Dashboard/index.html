@@ -76,6 +76,13 @@
     </section>
     <section>
       <h2>Messages <span id="peekPath" class="tag"></span> <button class="ghost" id="peekReload" style="display:none" onclick="peek(currentPath)">reload</button></h2>
+      <div id="dlGroupsBox" style="display:none">
+        <p style="color:var(--muted);margin:4px 0">Dead letters grouped by reason and error (ids and numbers ignored). A group action only touches the messages counted here.</p>
+        <table>
+          <thead><tr><th>Group</th><th class="num">Count</th><th>Reason</th><th>Since</th><th>Latest</th><th>Error</th><th></th></tr></thead>
+          <tbody id="dlGroups"></tbody>
+        </table>
+      </div>
       <table>
         <thead><tr><th>#</th><th>Subject</th><th>State</th><th class="num">Tries</th><th>Dead-letter reason</th><th>Body</th><th></th></tr></thead>
         <tbody id="msgs"><tr><td colspan="7" style="color:var(--muted)">Click "peek" or "DLQ" on an entity.</td></tr></tbody>
@@ -211,6 +218,31 @@ async function peek(path) {
           <button class="ghost" onclick="resend(${m.sequenceNumber})">${isDlq ? 'resubmit' : 'resend'}</button>
           <button class="ghost" onclick="deleteMsg(${m.sequenceNumber})">delete</button>` : ''}</td></tr>`).join('')
       || '<tr><td colspan="7" style="color:var(--muted)">(empty)</td></tr>';
+    await loadDlGroups(isDlq ? path : null);
+  } catch (e) { toast(e.message, true); }
+}
+let dlGroups = [];
+function ago(t) { const s = (Date.now() - new Date(t)) / 1000; return s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${(s / 3600).toFixed(1)} h` : `${(s / 86400).toFixed(1)} days`; }
+async function loadDlGroups(path) {
+  const box = $('dlGroupsBox');
+  if (!path || !serving) { box.style.display = 'none'; dlGroups = []; return; }
+  try { dlGroups = await call('GET', `/api/deadletters/groups/${enc(path)}`); } catch { box.style.display = 'none'; return; }
+  box.style.display = dlGroups.length ? '' : 'none';
+  $('dlGroups').innerHTML = dlGroups.map((g, i) => `<tr>
+    <td><span class="tag">${esc(g.id)}</span></td><td class="num">${g.count}${g.locked ? ` <span title="locked by a receiver">(${g.locked} locked)</span>` : ''}</td>
+    <td class="dl">${esc(g.reason)}</td><td title="${esc(new Date(g.firstUtc).toLocaleString())}">${ago(g.firstUtc)} ago</td><td>${ago(g.lastUtc)} ago</td>
+    <td style="max-width:320px;overflow:hidden;text-overflow:ellipsis" title="${esc(g.exampleDescription)}">${esc(g.errorPattern || '-')}</td>
+    <td><button class="ghost" onclick="dlGroupAction(${i}, 'resend')">resend group</button> <button class="ghost" onclick="dlGroupAction(${i}, 'delete')">delete group</button></td></tr>`).join('');
+}
+async function dlGroupAction(i, action) {
+  const g = dlGroups[i], url = `/api/deadletters/${action}/${enc(currentPath)}?group=${encodeURIComponent(g.id)}&upTo=${g.maxSequenceNumber}`;
+  try {
+    const dry = await call('POST', url + '&dryRun=true');
+    const what = action === 'resend' ? `Send ${dry.done} message(s) back to ${g.sources.join(', ') || 'where they failed'}` : `Delete ${dry.done} message(s) for good`;
+    if (!confirm(`${what}?\n\nGroup ${g.id}: ${g.reason}\n${g.errorPattern}${dry.skippedLocked ? `\n\n${dry.skippedLocked} locked message(s) will be skipped.` : ''}`)) return;
+    const r = await call('POST', url);
+    toast(`${action === 'resend' ? 'Resent' : 'Deleted'} ${r.done} of ${r.matched}${r.failed ? `, ${r.failed} failed: ${r.firstError}` : ''}`, r.failed > 0);
+    peek(currentPath); refresh();
   } catch (e) { toast(e.message, true); }
 }
 function showMsg(i) {

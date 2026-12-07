@@ -600,7 +600,7 @@ public sealed class MessageEntity
         copy.DeadLetterErrorDescription = description;
         copy.DeadLetterSource = Path;
         copy.ScheduledEnqueueTimeUtc = null;
-        _metrics.DeadLettered(Path);
+        _metrics.DeadLettered(Path, reason);
         if (Options.ForwardDeadLetteredMessagesTo is { Length: > 0 } target && DeadLetterForwarder is not null)
         {
             copy.ExpiresAtUtc = null;

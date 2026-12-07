@@ -405,6 +405,42 @@ try
             break;
         }
 
+        case "deadletters":
+        {
+            // nexusmq deadletters <entity>                     groups by reason and error
+            // nexusmq deadletters <entity> resend|delete <id>  [--dry-run] [--all]
+            var entity = a.Required("entity");
+            var sub = a.Next();
+            if (sub is null)
+            {
+                var groups = await admin.GetDeadLetterGroupsAsync(entity, cts.Token);
+                if (json) { Out.Json(groups, jsonOut); break; }
+                Out.DeadLetterGroups(entity, groups);
+                break;
+            }
+            if (sub is not ("resend" or "delete")) throw new CliException("Use: nexusmq deadletters <entity> [resend|delete <group id>] [--dry-run]");
+            var id = a.Required("group id");
+            // Only touch what is there now: messages that fail after this point keep waiting for a second look (--all to include them).
+            long? upTo = null;
+            if (!a.Has("all"))
+            {
+                var g = (await admin.GetDeadLetterGroupsAsync(entity, cts.Token)).FirstOrDefault(x => x.Id == id)
+                        ?? throw new CliException($"No dead-letter group '{id}' in {entity}. Run 'nexusmq deadletters {entity}'.");
+                upTo = g.MaxSequenceNumber;
+            }
+            var dry = a.Has("dry-run");
+            var r = sub == "resend"
+                ? await admin.ResendDeadLetterGroupAsync(entity, id, upTo, dry, cts.Token)
+                : await admin.DeleteDeadLetterGroupAsync(entity, id, upTo, dry, cts.Token);
+            if (json) { Out.Json(r, jsonOut); break; }
+            var verb = sub == "resend" ? (dry ? "would resend" : "resent") : (dry ? "would delete" : "deleted");
+            Console.WriteLine($"{verb} {r.Done} of {r.Matched} message(s) in group {id}"
+                + (r.SkippedLocked > 0 ? $", {r.SkippedLocked} skipped (locked by a receiver)" : "")
+                + (r.Failed > 0 ? $", {r.Failed} failed: {r.FirstError}" : ""));
+            if (r.Failed > 0) return 1;
+            break;
+        }
+
         case "resubmit":
             Console.WriteLine($"resubmitted {await admin.ResubmitDeadLettersAsync(a.Required("entity"), cts.Token)} dead letter(s)");
             break;

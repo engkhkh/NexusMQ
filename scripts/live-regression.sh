@@ -109,6 +109,18 @@ if want cli; then
   check "resend from dead-letter back to source" cli "${C[@]}" resend 'clitest/$deadletter' "$DLSEQ"
   SEQ=$(cli "${C[@]}" peek clitest --json | head -1 | json_get "d['sequenceNumber']")
   check "delete single message" cli "${C[@]}" delete-message clitest "$SEQ"
+  cli "${C[@]}" create queue cligroups --max-delivery 1 >/dev/null
+  for i in 1 2 3; do cli "${C[@]}" send cligroups "g$i" >/dev/null; done
+  cli "${C[@]}" receive cligroups --max 3 --abandon > /dev/null
+  check "deadletters groups them by reason" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 deadletters cligroups | grep -q 'MaxDeliveryCountExceeded'"
+  GID=$(cli "${C[@]}" deadletters cligroups --json | python3 -c 'import json,sys; g=json.load(sys.stdin); assert len(g)==1 and g[0]["count"]==3, g; print(g[0]["id"])')
+  check "a dead-letter group has an id" test -n "$GID"
+  check "a dry run only counts" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 deadletters cligroups resend $GID --dry-run | grep -q 'would resend 3 of 3'"
+  check "the dry run left them in place" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 deadletters cligroups --json | python3 -c 'import json,sys; assert json.load(sys.stdin)[0][\"count\"] == 3'"
+  check "resend a whole group" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 deadletters cligroups resend $GID | grep -q 'resent 3 of 3'"
+  check "the group is back in its queue" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 peek cligroups --json | wc -l | grep -qx 3"
+  check "an unknown group fails cleanly" bash -c "! dotnet '$CLI_DLL' --url http://localhost:5700 deadletters cligroups delete 0000000000 2>/dev/null"
+  check "metrics count dead letters by reason" bash -c "curl -s localhost:5700/api/metrics | grep -q 'nexusmq_messages_deadlettered_by_reason_total{entity=\"cligroups\",reason=\"MaxDeliveryCountExceeded\"} 3'"
   check "create a priority queue" cli "${C[@]}" create queue cliprio --max-priority 9
   cli "${C[@]}" send cliprio low --priority 1 >/dev/null; cli "${C[@]}" send cliprio plain >/dev/null; cli "${C[@]}" send cliprio urgent --priority 9 >/dev/null
   check "peek shows the priority" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 peek cliprio | grep -q 'priority=9'"

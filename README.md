@@ -87,6 +87,10 @@ Set `NEXUSMQ_URL` and `NEXUSMQ_KEY` (or pass `--url` / `--key`). Run `nexusmq he
 - **Message browser:** the dashboard's peek/DLQ view lists messages with **view**, **resend** and **delete** buttons.
   From the CLI: `nexusmq resend 'orders/$deadletter' 12` moves one message back to where it failed, `nexusmq resend orders 12 --to archive --copy`
   copies one elsewhere, and `nexusmq delete-message orders 12` removes one.
+- **Dead-letter groups:** `nexusmq deadletters orders` groups dead letters by reason and error (ids and numbers ignored), with
+  counts and when each group started; `nexusmq deadletters orders resend <group> --dry-run` (then without) sends a whole group
+  back, `delete <group>` removes one. The same on the dashboard's DLQ view, in the client (`GetDeadLetterGroupsAsync`) and in
+  Prometheus (`nexusmq_messages_deadlettered_by_reason_total`).
 - **Audit log:** management actions and denied requests are recorded with who, what, target, result and IP. See them with
   `nexusmq audit`, the dashboard's **Recent activity** panel, or `GET /api/audit`. They are saved to `data/audit.log` (JSON lines). Secrets and message bodies are never logged.
 - **Rate limits:** set `RequestsPerSecond` (and an optional `Burst`) on a key in config, with `nexusmq keys create … --rps 50`, or

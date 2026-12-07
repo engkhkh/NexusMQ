@@ -40,6 +40,13 @@ public static class PrometheusExporter
                 sb.Append(name).Append("{entity=\"").Append(Escape(entity)).Append("\"} ").Line(value.ToString(CultureInfo.InvariantCulture));
         }
 
+        const string byReason = "nexusmq_messages_deadlettered_by_reason_total";
+        sb.Append("# HELP ").Append(byReason).Line(" Messages moved to a dead-letter queue, by reason (custom reasons past 32 count as \"other\").");
+        sb.Append("# TYPE ").Append(byReason).Line(" counter");
+        foreach (var ((entity, reason), value) in broker.Metrics.DeadLetteredByReason.OrderBy(kv => kv.Key.Entity).ThenBy(kv => kv.Key.Reason))
+            sb.Append(byReason).Append("{entity=\"").Append(Escape(entity)).Append("\",reason=\"").Append(Escape(reason)).Append("\"} ")
+              .Line(value.ToString(CultureInfo.InvariantCulture));
+
         var stats = broker.GetStats();
         foreach (var (name, help, pick) in Gauges)
         {

@@ -485,6 +485,43 @@ public sealed class ClusterTests : IDisposable
     }
 
     [Fact]
+    public async Task Dead_letter_groups_survive_a_leader_change_and_a_group_resend_is_replicated()
+    {
+        using var client = new NexusClient(AllUrls, "master");
+        await client.Admin.CreateQueueAsync("dlq-groups");
+        await client.CreateSender("dlq-groups").SendMessagesAsync(Enumerable.Range(0, 6).Select(i => new NexusMessage($"m{i}")));
+        var r = client.CreateReceiver("dlq-groups");
+        var got = new List<NexusReceivedMessage>();
+        while (got.Count < 6) got.AddRange(await r.ReceiveMessagesAsync(6 - got.Count, TimeSpan.FromSeconds(2)));
+        for (var i = 0; i < 6; i++) await r.DeadLetterMessageAsync(got[i], i < 4 ? "Bug" : "Other", $"failed at step {i}");
+
+        Kill(await LeaderId());
+        List<NexusDeadLetterGroup>? groups = null;
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (groups is null && DateTime.UtcNow < until)
+        {
+            try { groups = await client.Admin.GetDeadLetterGroupsAsync("dlq-groups"); }
+            catch (NexusClientException) { await Task.Delay(200); }
+        }
+        Assert.NotNull(groups);
+        var bug = groups!.Single(g => g.Reason == "Bug");
+        Assert.Equal(4, bug.Count);
+        Assert.Equal(4, (await client.Admin.ResendDeadLetterGroupAsync("dlq-groups", bug.Id, bug.MaxSequenceNumber)).Done);
+
+        Kill(await LeaderId()); // the resend must have been committed, not only applied on the old leader
+        Start(_ports.Keys.First(id => _servers[id] is null));
+        var back = new List<string>();
+        until = DateTime.UtcNow.AddSeconds(20);
+        while (back.Count < 4 && DateTime.UtcNow < until)
+        {
+            try { back.AddRange((await client.CreateReceiver("dlq-groups", NexusReceiveMode.ReceiveAndDelete).ReceiveMessagesAsync(4, TimeSpan.FromSeconds(1))).Select(m => m.BodyAsString)); }
+            catch (NexusClientException) { await Task.Delay(200); }
+        }
+        Assert.Equal(["m0", "m1", "m2", "m3"], back.Order());
+        Assert.Equal(2, (await client.Admin.GetDeadLetterGroupsAsync("dlq-groups")).Single().Count);
+    }
+
+    [Fact]
     public async Task Restarted_node_catches_up()
     {
         var leader = await LeaderId();

@@ -541,6 +541,29 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   with a processor; a cluster whose leader is killed delivers in priority order from the new leader; CLI regression. Benchmark
   unchanged (single server WebSocket about 10,600 msg/s).
 
+## Dead-letter insight (Phase 30, 1.28)
+- `DeadLetterGrouping` (Core): dead letters group by reason plus an error pattern, the description with GUIDs, ISO times, long hex
+  strings and numbers replaced by `<guid>`, `<time>`, `<hex>`, `<n>` and spaces collapsed (cut at 300 characters). The group id is
+  the first 10 hex digits of SHA-256(reason, pattern), so it stays the same between calls and servers. Each group has a count,
+  the locked count, first and last dead-letter time (the dead-letter queue's enqueue time), the sources, an example description,
+  the highest sequence number and 5 sample sequence numbers.
+- `Broker.DeadLetterGroups(path)`, `ResendDeadLetterGroup(path, id, upTo, dryRun)` (each message through `ResendMessage`, back
+  to where it failed) and `DeleteDeadLetterGroup(...)`. `upTo` (the group's highest sequence number when you looked) keeps
+  messages that fail later out of the action. Locked messages are skipped and counted; a resend that is refused (target full or
+  gone) keeps the message and reports `Failed` and the first error. The path can be the entity or its `/$deadletter`.
+- HTTP: `GET /api/deadletters/groups/{**path}` (Listen, like peek), `POST /api/deadletters/resend|delete/{**path}?group=&upTo=&dryRun=`
+  (Manage, audited). In a cluster they go through the leader like the other message operations, so the result is replicated.
+- Metrics: `nexusmq_messages_deadlettered_by_reason_total{entity,reason}`, and a `reason` tag on the OpenTelemetry counter.
+  At most 32 distinct reasons per server; custom reasons past that count as `other`.
+- Client `GetDeadLetterGroupsAsync`, `ResendDeadLetterGroupAsync`, `DeleteDeadLetterGroupAsync`; CLI `nexusmq deadletters <entity>
+  [resend|delete <group>] [--dry-run] [--all] [--json]` (without `--all` the CLI looks up the group's `upTo` first); dashboard: a
+  groups table above the dead-letter messages with **resend group** / **delete group**, which run a dry run and confirm the count.
+- Runbook `NexusMQDeadLetters` now starts from the groups.
+- Tests: patterns, grouping (custom and built-in reasons, subscriptions), resend with `upTo`, dry runs, locked messages, a failing
+  resend, delete, the metric cap (sabotage: ignoring `upTo` or the reason fails them); over HTTP with rights (Listen may look,
+  Manage on another entity is refused), audit and metrics; a cluster where the leader is killed before and after a group resend;
+  CLI regression. 322 tests.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -585,6 +608,9 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
 - **Phase 28 (done)**: distributed tracing: `traceparent` on every message, spans in the client and the server, an OTLP exporter
   with no dependencies (`AddNexusMQTracing`), Jaeger in the cluster compose file.
 - **Phase 29 (done)**: message priorities (`MaxPriority`, `Priority`), sessions and the cluster included.
-- **Phase 30 (next)**: dead-letter insight: the dashboard and CLI group dead letters by reason and error, show when each group
-  started, and resend or delete a whole group at once (with a dry run), plus a per-entity dead-letter rate in the metrics.
+- **Phase 30 (done)**: dead-letter insight: dead letters grouped by reason and error in the API, CLI and dashboard; resend or
+  delete a whole group (with a dry run and `upTo`); dead letters by reason in the metrics.
+- **Phase 31 (next)**: consumer insight: which consumers are connected to each entity (push connections and recent pulls), their
+  key, prefetch, messages in flight and last activity, in the API, CLI (`nexusmq consumers`), dashboard and doctor, plus an alert
+  for a queue that has messages but no consumers.
 - **Later**: a published benchmark on proper hardware.

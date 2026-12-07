@@ -49,7 +49,31 @@ public sealed class BrokerMetrics : IDisposable
     internal void Delivered(string entity) => Add(_delivered, "delivered", entity);
     internal void Completed(string entity) => Add(_completed, "completed", entity);
     internal void Abandoned(string entity) => Add(_abandoned, "abandoned", entity);
-    internal void DeadLettered(string entity) => Add(_deadLettered, "deadlettered", entity);
+    internal void DeadLettered(string entity, string? reason = null)
+    {
+        var r = ReasonLabel(reason);
+        _deadLettered.Add(1, new KeyValuePair<string, object?>("entity", entity), new KeyValuePair<string, object?>("reason", r));
+        _totals.AddOrUpdate(("deadlettered", entity), 1, (_, v) => v + 1);
+        _byReason.AddOrUpdate((entity, r), 1, (_, v) => v + 1);
+    }
+
+    /// <summary>Most distinct reasons kept as their own label; past this, new custom reasons count as "other".</summary>
+    public const int MaxReasonLabels = 32;
+    private readonly ConcurrentDictionary<(string Entity, string Reason), long> _byReason = new();
+    private readonly ConcurrentDictionary<string, byte> _reasons = new(StringComparer.Ordinal);
+
+    private string ReasonLabel(string? reason)
+    {
+        var r = string.IsNullOrWhiteSpace(reason) ? "(none)" : reason.Trim();
+        if (r.Length > 64) r = r[..64];
+        if (_reasons.ContainsKey(r)) return r;
+        if (_reasons.Count >= MaxReasonLabels) return "other";
+        _reasons.TryAdd(r, 0);
+        return r;
+    }
+
+    /// <summary>Dead-lettered totals since start: (entity, reason) → count. Reasons are capped at <see cref="MaxReasonLabels"/>.</summary>
+    public IReadOnlyDictionary<(string Entity, string Reason), long> DeadLetteredByReason => _byReason;
     internal void Expired(string entity) => Add(_expired, "expired", entity);
     internal void LockExpired(string entity) => Add(_lockExpired, "lock_expired", entity);
 

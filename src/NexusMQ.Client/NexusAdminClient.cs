@@ -56,6 +56,25 @@ public sealed class NexusAdminClient
         (await _client.SendAsync<Dictionary<string, int>>(HttpMethod.Post, $"api/resubmit/{NexusClient.Encode(entityPath)}", null, ct)
             .ConfigureAwait(false))["resubmitted"];
 
+    /// <summary>Dead letters of an entity (or of the "x/$deadletter" path itself) grouped by reason and error, largest first.</summary>
+    public Task<List<NexusDeadLetterGroup>> GetDeadLetterGroupsAsync(string entityPath, CancellationToken ct = default) =>
+        _client.SendAsync<List<NexusDeadLetterGroup>>(HttpMethod.Get, $"api/deadletters/groups/{NexusClient.Encode(entityPath)}", null, ct);
+
+    /// <summary>
+    /// Send every message of a dead-letter group back to the entity it failed in. Only messages with a sequence number up to
+    /// <paramref name="upTo"/> are touched (use the group's MaxSequenceNumber); locked ones are skipped. <paramref name="dryRun"/> only counts.
+    /// </summary>
+    public Task<NexusDeadLetterGroupResult> ResendDeadLetterGroupAsync(string entityPath, string groupId, long? upTo = null, bool dryRun = false, CancellationToken ct = default) =>
+        _client.SendAsync<NexusDeadLetterGroupResult>(HttpMethod.Post, GroupUrl("resend", entityPath, groupId, upTo, dryRun), null, ct);
+
+    /// <summary>Delete every message of a dead-letter group (up to <paramref name="upTo"/>; locked ones are skipped).</summary>
+    public Task<NexusDeadLetterGroupResult> DeleteDeadLetterGroupAsync(string entityPath, string groupId, long? upTo = null, bool dryRun = false, CancellationToken ct = default) =>
+        _client.SendAsync<NexusDeadLetterGroupResult>(HttpMethod.Post, GroupUrl("delete", entityPath, groupId, upTo, dryRun), null, ct);
+
+    private static string GroupUrl(string action, string entityPath, string groupId, long? upTo, bool dryRun) =>
+        $"api/deadletters/{action}/{NexusClient.Encode(entityPath)}?group={E(groupId)}"
+        + (upTo is null ? "" : $"&upTo={upTo}") + (dryRun ? "&dryRun=true" : "");
+
     /// <summary>The whole topology (queues, topics, subscriptions, exchanges, bindings) as JSON.</summary>
     public Task<System.Text.Json.JsonElement> GetTopologyAsync(CancellationToken ct = default) =>
         _client.SendAsync<System.Text.Json.JsonElement>(HttpMethod.Get, NexusClient.WithQuery("api/topology", _client.StaleQuery), null, ct);
