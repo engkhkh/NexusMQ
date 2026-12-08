@@ -60,6 +60,9 @@ the **NexusMQ.AspNetCore** package (embed the broker, DI client, background hand
 ## Server setup (run NexusMQ without Visual Studio)
 
 **دليل الاستخدام بالعربية خطوة بخطوة مع صور:** [docs/GUIDE-AR.md](docs/GUIDE-AR.md) (Arabic step-by-step guide with screenshots).
+
+**لوحة التحكم بالعربية:** اضغط زر **العربية** أعلى لوحة التحكم، أو افتح `http://localhost:5680/?lang=ar`
+(The dashboard is available in Arabic, right to left: the **العربية** button at the top, or `?lang=ar`; the choice is remembered.)
 To see it working right away: start the server, open http://localhost:5680, and run `nexusmq demo`.
 
 Build a ready-to-run setup into the `setup` folder of this project:

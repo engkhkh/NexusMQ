@@ -4,19 +4,37 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NexusMQ Dashboard</title>
+<script>
+// Language: ?lang=ar or ?lang=en (remembered), else the last choice, else the browser's language.
+(function () {
+  let lang = null;
+  const q = new URLSearchParams(location.search).get('lang');
+  if (q === 'ar' || q === 'en') { lang = q; try { localStorage.setItem('nexusmq-lang', q); } catch {} }
+  if (!lang) { try { lang = localStorage.getItem('nexusmq-lang'); } catch {} }
+  if (lang !== 'ar' && lang !== 'en') lang = (navigator.language || '').toLowerCase().startsWith('ar') ? 'ar' : 'en';
+  window.LANG = lang;
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+})();
+</script>
 <style>
   :root { --bg:#0f1420; --panel:#171e2e; --line:#26304a; --text:#e6e9f0; --muted:#8b95ad; --accent:#4f8cff; --ok:#38c172; --warn:#f6ad55; --bad:#ef5f5f; }
   * { box-sizing:border-box; }
-  body { margin:0; font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
-  header { display:flex; align-items:center; gap:12px; padding:14px 22px; border-bottom:1px solid var(--line); }
+  body { margin:0; font:14px/1.45 system-ui,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  html[dir=rtl] body { font-family:"Segoe UI",Tahoma,"Noto Sans Arabic","DejaVu Sans",system-ui,sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:14px 22px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
   header h1 { font-size:18px; margin:0; } header span { color:var(--muted); }
+  header .end { margin-inline-start:auto; display:flex; gap:12px; align-items:center; }
   main { display:grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap:16px; padding:16px 22px; }
   section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; overflow-x:auto; }
   h2 { font-size:14px; margin:0 0 10px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+  html[dir=rtl] h2 { letter-spacing:0; font-size:15px; }
   table { width:100%; border-collapse:collapse; }
-  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
-  th { color:var(--muted); font-weight:500; }
-  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  th, td { text-align:start; padding:6px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:500; white-space:normal; vertical-align:bottom; }
+  td.actions { white-space:normal; min-width:205px; } td.actions button { margin:1px 0; }
+  td.path { white-space:normal; overflow-wrap:break-word; min-width:130px; }
+  td.num, th.num { text-align:end; font-variant-numeric:tabular-nums; }
   .dl { color:var(--bad); font-weight:600; }
   input, select, textarea { width:100%; background:#0d1220; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; margin:3px 0 8px; }
   textarea { min-height:70px; font-family:ui-monospace,Consolas,monospace; }
@@ -24,20 +42,22 @@
   button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); padding:3px 8px; }
   .row { display:flex; gap:8px; } .row > * { flex:1; }
   .stack > section + section { margin-top:16px; }
-  pre { background:#0d1220; border:1px solid var(--line); border-radius:6px; padding:10px; max-height:420px; overflow:auto; font-size:12px; }
-  #toast { position:fixed; bottom:16px; right:16px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 14px; display:none; }
+  pre { background:#0d1220; border:1px solid var(--line); border-radius:6px; padding:10px; max-height:420px; overflow:auto; font-size:12px; text-align:left; }
+  #toast { position:fixed; bottom:16px; inset-inline-end:16px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 14px; display:none; }
   .tag:empty { display:none; }
   .tag { font-size:11px; padding:1px 6px; border-radius:10px; background:#24324f; color:#9fc1ff; }
-  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align:middle; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-inline-end:6px; vertical-align:middle; }
   .banner { background:#2a2414; border:1px solid #5a4a1c; border-radius:8px; padding:8px 12px; margin-bottom:10px; }
-  .banner a { color:var(--accent); }
+  .banner a, header a { color:var(--accent); }
   .sev-critical { color:#ff6b6b; font-weight:600; } .sev-warning { color:#f5c26b; } tr.resolved td { color:var(--muted); }
   .muted { color:var(--muted); }
+  bdi, code { unicode-bidi:isolate; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
-<header><h1>NexusMQ</h1><span>RabbitMQ-style routing · Service Bus-style queues &amp; topics</span><span id="roleBadge" class="tag"></span><a id="metricsLink" style="margin-left:auto;color:var(--accent)" target="_blank">Prometheus metrics</a></header>
+<header><h1>NexusMQ</h1><span>RabbitMQ-style routing · Service Bus-style queues &amp; topics</span><span id="roleBadge" class="tag"></span>
+  <span class="end"><a id="metricsLink" target="_blank">Prometheus metrics</a><button class="ghost" id="langBtn" onclick="switchLang()"></button></span></header>
 <main>
   <div class="stack">
     <section id="alertsSection" style="display:none">
@@ -55,11 +75,11 @@
       <table><thead id="clusterHead"></thead><tbody id="cluster"></tbody></table>
       <div id="clusterAdd" style="display:none;margin-top:10px">
         <div class="row">
-          <div><label>New server id</label><input id="cId" placeholder="n4"></div>
-          <div style="flex:2"><label>URL the other servers use to reach it</label><input id="cUrl" placeholder="http://mq-4:5680"></div>
+          <div><label>New server id</label><input id="cId" placeholder="n4" dir="ltr"></div>
+          <div style="flex:2"><label>URL the other servers use to reach it</label><input id="cUrl" placeholder="http://mq-4:5680" dir="ltr"></div>
         </div>
         <button id="cAddBtn" onclick="addMember()">Add server</button>
-        <span class="muted" style="margin-left:8px">Start it first with <code>Cluster:Join=true</code> and the same cluster secret. It catches up as a learner, then votes.</span>
+        <span class="muted" style="margin-inline-start:8px" id="cAddHint"></span>
       </div>
     </section>
     <section>
@@ -94,7 +114,7 @@
         <thead><tr><th>#</th><th>Subject</th><th>State</th><th class="num">Tries</th><th>Dead-letter reason</th><th>Body</th><th></th></tr></thead>
         <tbody id="msgs"><tr><td colspan="7" style="color:var(--muted)">Click "peek" or "DLQ" on an entity.</td></tr></tbody>
       </table>
-      <pre id="msgDetail" style="display:none"></pre>
+      <pre id="msgDetail" style="display:none" dir="ltr"></pre>
     </section>
     <section id="auditSection">
       <h2>Recent activity</h2>
@@ -104,56 +124,220 @@
   <div class="stack">
     <section>
       <h2>Send message</h2>
-      <label>Destination (queue, topic, or exchanges/name)</label><input id="sendPath" placeholder="orders">
-      <div class="row"><div><label>Subject / routing key</label><input id="sendSubject"></div><div><label>Delay (s)</label><input id="sendDelay" type="number" min="0" value="0"></div></div>
-      <label>Properties (JSON)</label><input id="sendProps" placeholder='{"region":"eu"}'>
-      <label>Body</label><textarea id="sendBody">{"hello":"world"}</textarea>
+      <label>Destination (queue, topic, or exchanges/name)</label><input id="sendPath" placeholder="orders" dir="ltr">
+      <div class="row"><div><label>Subject / routing key</label><input id="sendSubject" dir="auto"></div><div><label>Delay (s)</label><input id="sendDelay" type="number" min="0" value="0"></div></div>
+      <label>Properties (JSON)</label><input id="sendProps" placeholder='{"region":"eu"}' dir="ltr">
+      <label>Body</label><textarea id="sendBody" dir="auto">{"hello":"world"}</textarea>
       <button onclick="send()">Send</button>
     </section>
     <section>
       <h2>Create</h2>
-      <label>Queue</label><div class="row"><input id="qName" placeholder="orders"><button onclick="createQueue()">Create</button></div>
-      <label>Topic</label><div class="row"><input id="tName" placeholder="events"><button onclick="createTopic()">Create</button></div>
+      <label>Queue</label><div class="row"><input id="qName" placeholder="orders" dir="ltr"><button onclick="createQueue()">Create</button></div>
+      <label>Topic</label><div class="row"><input id="tName" placeholder="events" dir="ltr"><button onclick="createTopic()">Create</button></div>
       <label>Subscription (topic / name / subject pattern)</label>
-      <div class="row"><input id="sTopic" placeholder="events"><input id="sName" placeholder="billing"><input id="sPattern" placeholder="order.*"></div>
+      <div class="row"><input id="sTopic" placeholder="events" dir="ltr"><input id="sName" placeholder="billing" dir="ltr"><input id="sPattern" placeholder="order.*" dir="ltr"></div>
       <button onclick="createSub()">Create subscription</button>
       <label style="display:block;margin-top:10px">Exchange</label>
-      <div class="row"><input id="eName" placeholder="logs"><select id="eType"><option>Direct</option><option>Fanout</option><option>Topic</option><option>Headers</option></select><button onclick="createExchange()">Create</button></div>
+      <div class="row"><input id="eName" placeholder="logs" dir="ltr"><select id="eType"><option value="Direct">Direct</option><option value="Fanout">Fanout</option><option value="Topic">Topic</option><option value="Headers">Headers</option></select><button onclick="createExchange()">Create</button></div>
       <label>Binding (exchange / routing key / destination)</label>
-      <div class="row"><input id="bEx" placeholder="logs"><input id="bKey" placeholder="error.#"><input id="bDest" placeholder="orders"></div>
+      <div class="row"><input id="bEx" placeholder="logs" dir="ltr"><input id="bKey" placeholder="error.#" dir="ltr"><input id="bDest" placeholder="orders" dir="ltr"></div>
       <button onclick="bind()">Bind</button>
     </section>
     <section id="keysSection">
       <h2>Access keys</h2>
       <table><thead><tr><th>Name</th><th>Rights</th><th>Entities</th><th>Limit</th><th>Last used</th><th></th></tr></thead><tbody id="keys"></tbody></table>
-      <label style="display:block;margin-top:10px">New key name</label><input id="kName" placeholder="orders-api">
+      <label style="display:block;margin-top:10px">New key name</label><input id="kName" placeholder="orders-api" dir="ltr">
       <div class="row" style="margin:4px 0 8px">
         <label><input type="checkbox" id="kSend" style="width:auto"> Send</label>
         <label><input type="checkbox" id="kListen" style="width:auto"> Listen</label>
         <label><input type="checkbox" id="kManage" style="width:auto"> Manage</label>
         <label><input type="checkbox" id="kMonitor" style="width:auto"> Monitor</label>
       </div>
-      <label>Entities (comma separated, empty = all)</label><input id="kEntities" placeholder="orders, events/subscriptions/billing, tenant-*">
+      <label>Entities (comma separated, empty = all)</label><input id="kEntities" placeholder="orders, events/subscriptions/billing, tenant-*" dir="ltr">
       <label>Requests per second (empty = unlimited)</label><input id="kRps" type="number" min="1" placeholder="e.g. 100">
       <button onclick="createKey()">Create key</button>
-      <pre id="keySecret" style="display:none"></pre>
+      <pre id="keySecret" style="display:none" dir="ltr"></pre>
     </section>
   </div>
 </main>
 <div id="toast"></div>
 <script>
+// ------------------------------------------------------------------ language (English / العربية)
+// Every text on the page is written in English and looked up here; missing entries stay English. Technical names
+// (queue names, reason codes like MaxDeliveryCountExceeded, rights like Send) stay as they are, so they match the CLI and docs.
+const AR = {
+  // header
+  'RabbitMQ-style routing · Service Bus-style queues & topics': 'توجيه بأسلوب RabbitMQ · طوابير ومواضيع بأسلوب Service Bus',
+  'Prometheus metrics': 'مقاييس Prometheus',
+  'NexusMQ API key': 'مفتاح الوصول إلى NexusMQ (API key)',
+  // sections
+  'Alerts': 'التنبيهات', 'Backups': 'النسخ الاحتياطية', 'Servers': 'الخوادم', 'Entities': 'الكيانات', 'Consumers': 'المستهلكون',
+  'Exchanges & bindings': 'الموزّعات وقواعد الربط', 'Messages': 'الرسائل', 'Recent activity': 'النشاط الأخير',
+  'Send message': 'إرسال رسالة', 'Create': 'إنشاء', 'Access keys': 'مفاتيح الوصول',
+  // column headers
+  'Status': 'الحالة', 'Severity': 'الخطورة', 'Alert': 'التنبيه', 'Summary': 'الملخص', 'Since': 'منذ',
+  'Path': 'المسار', 'Kind': 'النوع', 'Active': 'تنتظر', 'Locked': 'مقفلة', 'Scheduled': 'مجدولة', 'Deferred': 'مؤجلة',
+  'Dead-letter': 'ميتة', 'Sessions': 'جلسات', 'Full': 'الامتلاء', 'In/s': 'داخل/ث', 'Out/s': 'خارج/ث', 'Enqueued': 'الإجمالي',
+  'Consumers: push subscriptions + recent HTTP receivers': 'المستهلكون: اشتراكات الدفع (WebSocket) + من استلم عبر HTTP مؤخراً',
+  'How full against its message / byte limit': 'نسبة الامتلاء مقارنة بحد الرسائل / البايتات',
+  'Entity': 'الكيان', 'Via': 'الطريقة', 'Key': 'المفتاح', 'Client': 'التطبيق', 'From': 'العنوان', 'Prefetch': 'المسبق',
+  'In flight': 'قيد المعالجة', 'Delivered': 'المُسلَّمة', 'Last': 'آخر نشاط',
+  'Exchange': 'الموزّع', 'Type': 'النوع', 'Bindings (key → destination)': 'قواعد الربط (المفتاح ← الوجهة)',
+  'Group': 'المجموعة', 'Count': 'العدد', 'Reason': 'السبب', 'Latest': 'الأحدث', 'Error': 'الخطأ',
+  'Subject': 'العنوان', 'State': 'الحالة', 'Tries': 'المحاولات', 'Dead-letter reason': 'سبب الفشل', 'Body': 'المحتوى',
+  'Time': 'الوقت', 'Result': 'النتيجة', 'Who': 'مَن', 'Action': 'الإجراء', 'Target': 'الهدف',
+  'Name': 'الاسم', 'Rights': 'الصلاحيات', 'Limit': 'الحد', 'Last used': 'آخر استخدام',
+  'Server': 'الخادم', 'URL': 'العنوان', 'Role': 'الدور', 'Health': 'الاتصال', 'Behind': 'متأخر بـ', 'Last answer': 'آخر رد',
+  'Position': 'الموضع', 'Last contact': 'آخر اتصال',
+  // forms
+  'Destination (queue, topic, or exchanges/name)': 'الوجهة (طابور، موضوع، أو exchanges/الاسم)',
+  'Subject / routing key': 'العنوان / مفتاح التوجيه', 'Delay (s)': 'التأخير (ثوانٍ)', 'Properties (JSON)': 'الخصائص (JSON)',
+  'Send': 'إرسال', 'Queue': 'طابور', 'Topic': 'موضوع',
+  'Subscription (topic / name / subject pattern)': 'اشتراك (الموضوع / الاسم / نمط العنوان)', 'Create subscription': 'إنشاء اشتراك',
+  'Binding (exchange / routing key / destination)': 'ربط (الموزّع / مفتاح التوجيه / الوجهة)', 'Bind': 'ربط',
+  'New key name': 'اسم المفتاح الجديد', 'Listen': 'استقبال', 'Manage': 'إدارة', 'Monitor': 'مراقبة',
+  'Entities (comma separated, empty = all)': 'الكيانات (مفصولة بفواصل، فارغ = الكل)',
+  'Requests per second (empty = unlimited)': 'الطلبات في الثانية (فارغ = بلا حد)', 'e.g. 100': 'مثلاً 100', 'Create key': 'إنشاء مفتاح',
+  'New server id': 'معرّف الخادم الجديد', 'URL the other servers use to reach it': 'العنوان الذي تصل به الخوادم الأخرى إليه',
+  'Add server': 'إضافة خادم', 'Adding… (catching up)': 'جارٍ الإضافة… (يلحق بالبيانات)',
+  'Start it first with {0} and the same cluster secret. It catches up as a learner, then votes.':
+    'شغّله أولاً مع {0} وبنفس كلمة سر العنقود. يلحق بالبيانات كمتعلّم ثم يصبح مصوّتاً.',
+  // buttons
+  'peek': 'استعراض', 'DLQ': 'الميتة (DLQ)', 'resubmit DLQ': 'إعادة الميتة', 'purge': 'إفراغ', 'reload': 'تحديث', 'view': 'عرض',
+  'resend': 'إعادة إرسال', 'resubmit': 'إعادة', 'delete': 'حذف', 'resend group': 'إعادة المجموعة', 'delete group': 'حذف المجموعة',
+  'rotate': 'تدوير', 'config': 'من الإعدادات', 'make leader': 'اجعله القائد', 'remove': 'إزالة', 'what to do': 'ماذا أفعل؟',
+  // values shown in tables
+  'audit:ok': 'نجح', 'audit:denied': 'مرفوض', 'audit:error': 'خطأ',
+  'queue': 'طابور', 'subscription': 'اشتراك', 'push': 'دفع', 'pull': 'سحب', 'waiting': 'ينتظر',
+  'firing': 'نشط', 'resolved': 'انتهى', 'critical': 'حرج', 'warning': 'تحذير', 'info': 'معلومة',
+  'ok': 'سليم', 'slow': 'بطيء', 'unreachable': 'لا يستجيب', 'disconnected': 'منقطع', 'never': 'أبداً', 'this': 'هذا',
+  'Leader': 'قائد', 'Follower': 'تابع', 'Voter': 'مصوّت', 'Learner': 'متعلّم', 'Candidate': 'مرشّح', 'Standby': 'احتياطي', 'Primary': 'أساسي',
+  'Raft cluster': 'عنقود Raft', 'Primary + standby': 'أساسي + احتياطي', 'this server': 'هذا الخادم', 'catching up…': 'يلحق بالبيانات…',
+  'failing': 'فاشل', 'left to another server': 'متروك لخادم آخر', 'overdue': 'متأخر',
+  'session': 'جلسة', 'receive and delete': 'استلام مع حذف', 'priority': 'الأولوية', 'locked by a receiver': 'مقفلة لدى مستلم',
+  // messages and states of the page
+  'Click "peek" or "DLQ" on an entity.': 'اضغط "استعراض" أو "الميتة (DLQ)" في صف أحد الكيانات.',
+  '(empty)': '(فارغ)', 'No queues or subscriptions yet.': 'لا توجد طوابير أو اشتراكات بعد.', 'No exchanges yet.': 'لا توجد موزّعات بعد.',
+  'No management actions yet.': 'لا توجد إجراءات إدارية بعد.',
+  'No keys: the broker is open (development mode). The first key must include Manage.':
+    'لا توجد مفاتيح: الخادم مفتوح للجميع (وضع التطوير). أول مفتاح يجب أن يتضمن صلاحية الإدارة (Manage).',
+  'Dead letters grouped by reason and error (ids and numbers ignored). A group action only touches the messages counted here.':
+    'الرسائل الميتة مجمّعة حسب السبب ونص الخطأ (مع تجاهل المعرّفات والأرقام). أزرار المجموعة تؤثر فقط على الرسائل المعدودة هنا.',
+  'Known only to the leader': 'يعرفه القائد فقط', 'Messages wait and nobody consumes them': 'رسائل تنتظر ولا أحد يستهلكها',
+  '{0} ago': 'منذ {0}', 'since {0}': 'منذ {0}',
+  'size {0}': 'الحجم {0}', '{0}, no limit': '{0}، بلا حد', '{0} messages': '{0} رسالة',
+  '{0} of {1}; when full it {2}': '{0} من {1}؛ عند الامتلاء {2}',
+  'drops the oldest': 'يحذف الأقدم', 'dead-letters the oldest': 'ينقل الأقدم إلى الرسائل الميتة', 'refuses new sends': 'يرفض الرسائل الجديدة',
+  '({0} locked)': '({0} مقفلة)',
+  'Read from <b>this server\'s own copy</b> (last heard from the leader {0}). Locks, rates and totals are known only to the leader; to change anything, use the leader\'s dashboard (see Servers).':
+    'البيانات مقروءة من <b>نسخة هذا الخادم</b> (آخر اتصال من القائد {0}). الأقفال والمعدلات والإجماليات يعرفها القائد فقط؛ لتغيير أي شيء استخدم لوحة تحكم القائد (انظر الخوادم).',
+  '{0} Open the leader\'s dashboard (see Servers).': '{0} افتح لوحة تحكم القائد (انظر الخوادم).',
+  // toasts, prompts, confirmations
+  'Sent · delivered to {0} destination(s)': 'أُرسلت · وصلت إلى {0} وجهة', 'Queue created': 'تم إنشاء الطابور', 'Topic created': 'تم إنشاء الموضوع',
+  'Subscription created': 'تم إنشاء الاشتراك', 'Exchange created': 'تم إنشاء الموزّع', 'Bound': 'تم الربط', 'Deleted': 'تم الحذف',
+  'Purged {0}': 'حُذفت {0} رسالة', 'Resubmitted {0}': 'أُعيدت {0} رسالة', 'Resent to {0} destination(s)': 'أُعيد إرسالها إلى {0} وجهة',
+  'Key created': 'تم إنشاء المفتاح', 'Key deleted': 'تم حذف المفتاح',
+  'Purge all messages in {0}?': 'حذف كل الرسائل في {0}؟', 'Delete message #{0} from {1}?': 'حذف الرسالة رقم {0} من {1}؟',
+  'Resubmit #{0} to (empty = where it failed):': 'إعادة الرسالة رقم {0} إلى (فارغ = حيث فشلت):',
+  'Send a copy of #{0} to (empty = same entity):': 'إرسال نسخة من الرسالة رقم {0} إلى (فارغ = نفس الكيان):',
+  'Send {0} message(s) back to {1}': 'إعادة {0} رسالة إلى {1}', 'where they failed': 'حيث فشلت', 'Delete {0} message(s) for good': 'حذف {0} رسالة نهائياً',
+  'Group {0}: {1}': 'المجموعة {0}: {1}', '{0} locked message(s) will be skipped.': 'سيتم تخطي {0} رسالة مقفلة.',
+  'Resent {0} of {1}': 'أُعيدت {0} من {1}', 'Deleted {0} of {1}': 'حُذفت {0} من {1}', ', {0} failed: {1}': '، فشلت {0}: {1}',
+  'Key "{0}" secret (shown only once, copy it now):': 'السر الخاص بالمفتاح "{0}" (يظهر مرة واحدة فقط، انسخه الآن):',
+  'Rotate "{0}". Keep the old secret working for how many seconds?': 'تدوير "{0}". كم ثانية يبقى السر القديم صالحاً؟',
+  'Delete key "{0}"? Apps using it will stop working.': 'حذف المفتاح "{0}"؟ التطبيقات التي تستخدمه ستتوقف عن العمل.',
+  'Give the new server an id and a URL': 'أدخل معرّفاً وعنواناً للخادم الجديد', 'Server {0} joined the cluster': 'انضم الخادم {0} إلى العنقود',
+  'Server {0} removed': 'تمت إزالة الخادم {0}', '{0} is now the leader': '{0} هو القائد الآن',
+  'Hand the leader role to "{0}"?\n\nWrites pause for a moment while it takes over; clients follow it by themselves. Use this before restarting or updating this server.':
+    'نقل دور القائد إلى "{0}"؟\n\nتتوقف الكتابة لحظة أثناء الانتقال، والتطبيقات تتبعه تلقائياً. استخدم هذا قبل إعادة تشغيل هذا الخادم أو تحديثه.',
+  'Remove "{0}" (this server, the current leader) from the cluster?\n\nIt hands over to another server and stops being a member. Shut it down afterwards.':
+    'إزالة "{0}" (هذا الخادم، القائد الحالي) من العنقود؟\n\nسيسلّم القيادة لخادم آخر ويتوقف عن كونه عضواً. أوقفه بعد ذلك.',
+  'Remove "{0}" from the cluster?\n\nShut that server down afterwards. The cluster must keep a majority while you do this.':
+    'إزالة "{0}" من العنقود؟\n\nأوقف ذلك الخادم بعد ذلك. يجب أن تبقى أغلبية الخوادم تعمل أثناء ذلك.',
+  'Hand the leader role to this server (e.g. before restarting the leader)': 'انقل دور القائد إلى هذا الخادم (مثلاً قبل إعادة تشغيل القائد)',
+  // servers panel
+  'This server: <b>{0}</b> · {1}{2} · term {3} · log {4} · committed {5} · applied {6}':
+    'هذا الخادم: <b>{0}</b> · {1}{2} · الدورة {3} · السجل {4} · المؤكَّد {5} · المطبَّق {6}',
+  ' (not a voter)': ' (ليس مصوّتاً)',
+  '{0}/{1} voters reachable': '{0} من {1} مصوّتين متصلون', '(majority {0}; it can lose {1} more)': '(الأغلبية {0}؛ يمكنه أن يفقد {1} آخرين)',
+  'This server (<b>{0}</b>) is <b>not a member</b> of the cluster: it was removed, so it gets no data and takes no part in votes. Shut it down, or add it back from a member\'s dashboard: {1}.':
+    'هذا الخادم (<b>{0}</b>) <b>ليس عضواً</b> في العنقود: تمت إزالته، فلا يستقبل بيانات ولا يشارك في التصويت. أوقفه، أو أعد إضافته من لوحة تحكم أحد الأعضاء: {1}.',
+  'This server (<b>{0}</b>) is waiting to join: add it from the leader\'s dashboard (<b>Add server</b>) with this server\'s URL.':
+    'هذا الخادم (<b>{0}</b>) ينتظر الانضمام: أضفه من لوحة تحكم القائد (<b>إضافة خادم</b>) بعنوان هذا الخادم.',
+  'This server is a <b>{0}</b>: clients are sent to the leader <b>{1}</b>. Open the <a href="{2}">leader\'s dashboard</a> to manage messages and servers.':
+    'هذا الخادم <b>{0}</b>: التطبيقات تُحوَّل إلى القائد <b>{1}</b>. افتح <a href="{2}">لوحة تحكم القائد</a> لإدارة الرسائل والخوادم.',
+  'No leader right now: an election is running (it usually takes 1–3 s). Writes wait until a leader is elected.':
+    'لا يوجد قائد الآن: انتخاب جارٍ (يستغرق عادة 1–3 ثوانٍ). الكتابة تنتظر حتى يُنتخب قائد.',
+  'Just elected: finishing the hand-over (applying the log) before serving clients.': 'انتُخب للتو: يُكمل الاستلام (تطبيق السجل) قبل خدمة التطبيقات.',
+  '<b>{0}</b> is now the leader. Open <a href="{1}">its dashboard</a> to manage messages.': '<b>{0}</b> هو القائد الآن. افتح <a href="{1}">لوحة تحكمه</a> لإدارة الرسائل.',
+  'This server is the <b>standby</b>: it copies the primary and takes over {0}.': 'هذا الخادم هو <b>الاحتياطي</b>: ينسخ من الأساسي ويتولى العمل {0}.',
+  'automatically': 'تلقائياً', 'when promoted': 'عند ترقيته',
+  ' Open the <a href="{0}">primary\'s dashboard</a> to manage messages.': ' افتح <a href="{0}">لوحة تحكم الأساسي</a> لإدارة الرسائل.',
+  'Auto-failover: {0}': 'الانتقال التلقائي عند العطل: {0}', 'on': 'مفعّل', 'off': 'متوقف',
+  'No standby is connected: this server runs alone until one connects.': 'لا يوجد خادم احتياطي متصل: هذا الخادم يعمل وحده حتى يتصل احتياطي.',
+  'Promoted to primary at {0}': 'تمت ترقيته إلى أساسي في {0}',
+  // backups
+  'Every {0}, keeping {1}, in {2}.': 'كل {0}، مع الاحتفاظ بـ {1} نسخ، في {2}.', 'Last: {0} ago ({1}).': 'الأخيرة: منذ {0} ({1}).',
+  'None written yet.': 'لم تُكتب أي نسخة بعد.', 'Skipping: {0}.': 'متخطّاة: {0}.', '<b>Last attempt failed:</b> {0}': '<b>فشلت آخر محاولة:</b> {0}',
+  'Next: {0}.': 'التالية: {0}.',
+  // alerts
+  '{0} firing': '{0} نشط', 'all resolved': 'كلها انتهت',
+};
+function t(s, ...args) {
+  const text = (window.LANG === 'ar' && AR[s]) || s;
+  return args.length ? text.replace(/\{(\d+)\}/g, (_, i) => args[+i] ?? '') : text;
+}
+// Static markup: translate text nodes, placeholders and titles that are in the dictionary.
+function translatePage() {
+  if (window.LANG !== 'ar') return;
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement.closest('script, pre, textarea') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+  for (let n; (n = walk.nextNode());) {
+    const key = n.nodeValue.trim().replace(/\s+/g, ' ');
+    if (key && AR[key]) n.nodeValue = n.nodeValue.replace(n.nodeValue.trim(), AR[key]);
+  }
+  for (const el of document.querySelectorAll('[placeholder], [title]')) {
+    if (AR[el.getAttribute('placeholder')]) el.setAttribute('placeholder', AR[el.getAttribute('placeholder')]);
+    if (AR[el.getAttribute('title')]) el.setAttribute('title', AR[el.getAttribute('title')]);
+  }
+  document.title = 'NexusMQ — لوحة التحكم';
+}
+function switchLang() {
+  const next = window.LANG === 'ar' ? 'en' : 'ar';
+  try { localStorage.setItem('nexusmq-lang', next); } catch {}
+  const u = new URL(location.href); u.searchParams.delete('lang'); location.href = u.toString();
+}
+// Dates with Western digits and the Gregorian calendar in Arabic too (ar-SA would default to the Hijri calendar).
+const LOCALE = window.LANG === 'ar' ? 'ar-u-ca-gregory-nu-latn' : undefined;
+const dateTime = d => new Date(d).toLocaleString(LOCALE);
+const timeOnly = d => new Date(d).toLocaleTimeString(LOCALE);
+// Durations. agoMs takes milliseconds; since takes a point in time.
+const UNITS = { en: { ms: 'ms', s: 's', min: 'min', h: 'h', d: 'days' }, ar: { ms: 'ملّي ث', s: 'ث', min: 'د', h: 'س', d: 'يوم' } };
+const U = UNITS[window.LANG] || UNITS.en;
+function agoMs(ms) { return ms == null ? t('never') : ms < 1000 ? `${ms} ${U.ms}` : ms < 60000 ? `${(ms / 1000).toFixed(1)} ${U.s}` : ms < 5400000 ? `${Math.round(ms / 60000)} ${U.min}` : ms < 172800000 ? `${(ms / 3600000).toFixed(1)} ${U.h}` : `${(ms / 86400000).toFixed(1)} ${U.d}`; }
+function duration(seconds) { return seconds < 90 ? `${Math.round(seconds)} ${U.s}` : agoMs(seconds * 1000); }
+function since(time) { return duration(Math.max(0, (Date.now() - new Date(time)) / 1000)); }
+const sinceAgo = time => t('{0} ago', since(time));
+const auditResult = r => (window.LANG === 'ar' && AR['audit:' + r]) || r;
+
 const $ = id => document.getElementById(id);
 const enc = p => p.split('/').map(encodeURIComponent).join('/');
-function toast(msg, bad) { const t = $('toast'); t.textContent = msg; t.style.borderColor = bad ? 'var(--bad)' : 'var(--ok)'; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 3000); }
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ltr = s => `<bdi>${esc(s)}</bdi>`; // names, paths, URLs: keep them left-to-right inside Arabic text
+function toast(msg, bad) { const el = $('toast'); el.textContent = msg; el.style.borderColor = bad ? 'var(--bad)' : 'var(--ok)'; el.style.display = 'block'; clearTimeout(el._h); el._h = setTimeout(() => el.style.display = 'none', 3000); }
 const API = '__NEXUSMQ_API__';
-document.getElementById('metricsLink').href = API + '/metrics';
+$('metricsLink').href = API + '/metrics';
+$('langBtn').textContent = window.LANG === 'ar' ? 'English' : 'العربية';
+$('langBtn').title = window.LANG === 'ar' ? 'Show the dashboard in English' : 'عرض لوحة التحكم بالعربية';
+$('cAddHint').innerHTML = t('Start it first with {0} and the same cluster secret. It catches up as a learner, then votes.', '<code>Cluster:Join=true</code>');
+translatePage();
+
 let apiKey = null; try { apiKey = sessionStorage.getItem('nexusmq-key'); } catch {}
 async function call(method, url, body, retried) {
   url = API + url.replace(/^\/api/, '');
   const headers = {}; if (body !== undefined) headers['Content-Type'] = 'application/json'; if (apiKey) headers['X-Api-Key'] = apiKey;
   const r = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
   if ((r.status === 401 || r.status === 403) && !retried) {
-    apiKey = prompt('NexusMQ API key'); try { sessionStorage.setItem('nexusmq-key', apiKey || ''); } catch {}
+    apiKey = prompt(t('NexusMQ API key')); try { sessionStorage.setItem('nexusmq-key', apiKey || ''); } catch {}
     if (apiKey) return call(method, url.replace(API, '/api'), body, true);
   }
   const text = await r.text(); const data = text ? JSON.parse(text) : null;
@@ -172,30 +356,30 @@ function computeRates(stats) {
   rates = next;
 }
 function rate(s, k) { const r = rates[s.path]; return r ? (r[k] >= 10 ? Math.round(r[k]) : r[k].toFixed(1)) : '–'; }
-// On a follower or standby (serving = false) the tables are read from that server's own copy (?stale=true).
 function bytes(b) { return b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : b < 1073741824 ? `${(b / 1048576).toFixed(1)} MB` : `${(b / 1073741824).toFixed(2)} GB`; }
 // Fill level against MaxSizeInMessages / MaxSizeInBytes: amber from 80%, red when full; "–" without limits.
 function fullCell(s) {
-  const size = `size ${bytes(s.sizeBytes || 0)}`;
-  if (!s.maxSizeInMessages && !s.maxSizeInBytes) return `<span title="${size}, no limit">–</span>`;
+  const size = t('size {0}', bytes(s.sizeBytes || 0));
+  if (!s.maxSizeInMessages && !s.maxSizeInBytes) return `<span title="${esc(t('{0}, no limit', size))}">–</span>`;
   const pct = Math.round((s.fillRatio || 0) * 100);
-  const limits = [s.maxSizeInMessages ? `${s.maxSizeInMessages} messages` : null, s.maxSizeInBytes ? bytes(s.maxSizeInBytes) : null].filter(x => x).join(' / ');
-  const when = { DropOldest: 'drops the oldest', DeadLetterOldest: 'dead-letters the oldest' }[s.overflow] || 'refuses new sends';
-  const color = pct >= 100 ? 'var(--bad, #d33)' : pct >= 80 ? 'var(--warn, #d90)' : 'inherit';
-  return `<span style="color:${color}" title="${size} of ${limits}; when full it ${when}">${pct}%</span>`;
+  const limits = [s.maxSizeInMessages ? t('{0} messages', s.maxSizeInMessages) : null, s.maxSizeInBytes ? bytes(s.maxSizeInBytes) : null].filter(x => x).join(' / ');
+  const when = t({ DropOldest: 'drops the oldest', DeadLetterOldest: 'dead-letters the oldest' }[s.overflow] || 'refuses new sends');
+  const color = pct >= 100 ? 'var(--bad)' : pct >= 80 ? 'var(--warn)' : 'inherit';
+  return `<span style="color:${color}" title="${esc(t('{0} of {1}; when full it {2}', size, limits, when))}">${pct}%</span>`;
 }
 // Consumers (leader / primary only; a key without broker-wide Monitor gets 403 and the column shows "–").
 async function loadConsumers() {
   let r;
   try { r = await call('GET', '/api/consumers'); } catch { $('consumersSection').style.display = 'none'; return null; }
   $('consumersSection').style.display = r.consumers.length ? '' : 'none';
-  $('consumers').innerHTML = r.consumers.map(c => `<tr><td>${esc(c.entity)}${c.sessionId ? ` <span class="tag" title="session">${esc(c.sessionId)}</span>` : ''}</td>
-    <td><span class="tag">${c.kind}</span>${c.mode === 'ReceiveAndDelete' ? ' <span class="tag" title="receive and delete">r&amp;d</span>' : ''}</td>
-    <td>${esc(c.key)}</td><td>${esc(c.client || '–')}</td><td>${esc(c.remoteIp || '–')}</td>
-    <td class="num">${c.prefetch ?? '–'}</td><td class="num">${c.inFlight ?? (c.waiting ? 'waiting' : '–')}</td><td class="num">${c.delivered}</td>
-    <td title="since ${esc(new Date(c.sinceUtc).toLocaleString())}">${ago(c.lastActivityUtc)} ago</td></tr>`).join('');
+  $('consumers').innerHTML = r.consumers.map(c => `<tr><td>${ltr(c.entity)}${c.sessionId ? ` <span class="tag" title="${t('session')}">${ltr(c.sessionId)}</span>` : ''}</td>
+    <td><span class="tag">${t(c.kind)}</span>${c.mode === 'ReceiveAndDelete' ? ` <span class="tag" title="${t('receive and delete')}">r&amp;d</span>` : ''}</td>
+    <td>${ltr(c.key)}</td><td>${c.client ? ltr(c.client) : '–'}</td><td>${c.remoteIp ? ltr(c.remoteIp) : '–'}</td>
+    <td class="num">${c.prefetch ?? '–'}</td><td class="num">${c.inFlight ?? (c.waiting ? t('waiting') : '–')}</td><td class="num">${c.delivered}</td>
+    <td title="${esc(t('since {0}', dateTime(c.sinceUtc)))}">${sinceAgo(c.lastActivityUtc)}</td></tr>`).join('');
   return r;
 }
+// On a follower or standby (serving = false) the tables are read from that server's own copy (?stale=true).
 async function refresh() {
   try {
     const q = serving ? '' : '?stale=true';
@@ -205,23 +389,23 @@ async function refresh() {
     const topo = await call('GET', '/api/topology' + q);
     if (stale) showStale(contact); else computeRates(stats);
     const cons = stale ? null : await loadConsumers();
+    const dash = `<span class="muted" title="${t('Known only to the leader')}">—</span>`;
     const consOf = s => { const e = cons?.entities.find(x => x.entity.toLowerCase() === s.path.toLowerCase()); return e ? e.push + e.pull : null; };
     const consCell = s => { if (stale || !cons) return dash; const n = consOf(s);
-      return n === null ? '–' : n === 0 && s.active > 0 ? `<span class="dl" title="Messages wait and nobody consumes them">0</span>` : String(n); };
-    const dash = '<span class="muted" title="Known only to the leader">—</span>';
-    $('stats').innerHTML = stats.map(s => `<tr><td>${s.path}</td><td><span class="tag">${s.kind}</span></td>
+      return n === null ? '–' : n === 0 && s.active > 0 ? `<span class="dl" title="${t('Messages wait and nobody consumes them')}">0</span>` : String(n); };
+    $('stats').innerHTML = stats.map(s => `<tr><td class="path"><bdi>${s.path.split('/').map(esc).join('/<wbr>')}</bdi></td><td><span class="tag">${t(s.kind)}</span></td>
       <td class="num">${s.active}</td><td class="num">${stale ? dash : s.locked}</td><td class="num">${s.scheduled}</td><td class="num">${s.deferred}</td>
       <td class="num ${s.deadLetter ? 'dl' : ''}">${s.deadLetter}</td><td class="num">${stale ? dash : s.lockedSessions}</td><td class="num">${consCell(s)}</td><td class="num">${stale ? dash : fullCell(s)}</td><td class="num">${stale ? dash : rate(s, 'in')}</td><td class="num">${stale ? dash : rate(s, 'out')}</td><td class="num">${stale ? dash : s.totalEnqueued}</td>
-      <td><button class="ghost" onclick="peek('${s.path}')">peek</button> <button class="ghost" onclick="peek('${s.path}/$deadletter')">DLQ</button>
-      ${stale ? '' : `<button class="ghost" onclick="resubmit('${s.path}')">resubmit DLQ</button> <button class="ghost" onclick="purge('${s.path}')">purge</button>`}</td></tr>`).join('')
-      || '<tr><td colspan="14" style="color:var(--muted)">No queues or subscriptions yet.</td></tr>';
-    $('exchanges').innerHTML = topo.exchanges.map(e => `<tr><td>${e.name}</td><td><span class="tag">${e.type}</span></td><td>${
-      topo.bindings.filter(b => b.exchange.toLowerCase() === e.name.toLowerCase()).map(b => `${b.routingKey || '∅'} → ${b.destination}`).join('<br>') || '—'}</td></tr>`).join('')
-      || '<tr><td colspan="3" style="color:var(--muted)">No exchanges yet.</td></tr>';
+      <td class="actions"><button class="ghost" data-path="${esc(s.path)}" onclick="peek(this.dataset.path)">${t('peek')}</button> <button class="ghost" data-path="${esc(s.path)}/$deadletter" onclick="peek(this.dataset.path)">${t('DLQ')}</button>
+      ${stale ? '' : `<button class="ghost" data-path="${esc(s.path)}" onclick="resubmit(this.dataset.path)">${t('resubmit DLQ')}</button> <button class="ghost" data-path="${esc(s.path)}" onclick="purge(this.dataset.path)">${t('purge')}</button>`}</td></tr>`).join('')
+      || `<tr><td colspan="14" class="muted">${t('No queues or subscriptions yet.')}</td></tr>`;
+    $('exchanges').innerHTML = topo.exchanges.map(e => `<tr><td>${ltr(e.name)}</td><td><span class="tag">${esc(e.type)}</span></td><td>${
+      topo.bindings.filter(b => b.exchange.toLowerCase() === e.name.toLowerCase()).map(b => `<bdi>${esc(b.routingKey || '∅')} → ${esc(b.destination)}</bdi>`).join('<br>') || '—'}</td></tr>`).join('')
+      || `<tr><td colspan="3" class="muted">${t('No exchanges yet.')}</td></tr>`;
   } catch (e) {
     if (e.status === 503) {
       if (serving) { setServing(false); return; } // a follower or standby: setServing re-reads its own copy
-      for (const id of ['stats', 'exchanges']) $(id).innerHTML = `<tr><td colspan="12" class="muted">${esc(e.message)} Open the leader's dashboard (see Servers).</td></tr>`;
+      for (const id of ['stats', 'exchanges']) $(id).innerHTML = `<tr><td colspan="14" class="muted">${t('{0} Open the leader\'s dashboard (see Servers).', esc(e.message))}</td></tr>`;
       showStale(null);
       return;
     }
@@ -232,12 +416,11 @@ function showStale(contact) {
   const n = $('staleNote');
   if (serving) { n.style.display = 'none'; return; }
   n.style.display = '';
-  n.innerHTML = contact == null ? '' : `Read from <b>this server's own copy</b> (last heard from the leader ${contact === 'never' ? 'never' : ago(+contact) + ' ago'}).
-    Locks, rates and totals are known only to the leader; to change anything, use the leader's dashboard (see Servers).`;
+  n.innerHTML = contact == null ? '' : t('Read from <b>this server\'s own copy</b> (last heard from the leader {0}). Locks, rates and totals are known only to the leader; to change anything, use the leader\'s dashboard (see Servers).',
+    contact === 'never' ? t('never') : t('{0} ago', agoMs(+contact)));
 }
 function decode(b64) { try { return new TextDecoder().decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0))); } catch { return b64; } }
 let currentPath = null, currentMsgs = [];
-const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 async function peek(path) {
   try {
     currentPath = path;
@@ -245,37 +428,36 @@ async function peek(path) {
     $('peekPath').textContent = path; $('peekReload').style.display = ''; $('msgDetail').style.display = 'none';
     const isDlq = path.endsWith('/$deadletter');
     $('msgs').innerHTML = currentMsgs.map((m, i) => `<tr>
-      <td>${m.sequenceNumber}</td><td>${esc(m.subject)}</td><td><span class="tag">${m.state}</span>${m.priority ? ` <span class="tag" title="priority">p${m.priority}</span>` : ''}</td><td class="num">${m.deliveryCount}</td>
-      <td class="${m.deadLetterReason ? 'dl' : ''}">${esc(m.deadLetterReason)}</td>
-      <td style="max-width:260px;overflow:hidden;text-overflow:ellipsis">${esc(decode(m.bodyBase64).slice(0, 80))}</td>
-      <td><button class="ghost" onclick="showMsg(${i})">view</button>${serving ? `
-          <button class="ghost" onclick="resend(${m.sequenceNumber})">${isDlq ? 'resubmit' : 'resend'}</button>
-          <button class="ghost" onclick="deleteMsg(${m.sequenceNumber})">delete</button>` : ''}</td></tr>`).join('')
-      || '<tr><td colspan="7" style="color:var(--muted)">(empty)</td></tr>';
+      <td>${m.sequenceNumber}</td><td>${m.subject ? `<bdi>${esc(m.subject)}</bdi>` : ''}</td><td><span class="tag">${t(m.state)}</span>${m.priority ? ` <span class="tag" title="${t('priority')}">p${m.priority}</span>` : ''}</td><td class="num">${m.deliveryCount}</td>
+      <td class="${m.deadLetterReason ? 'dl' : ''}">${m.deadLetterReason ? ltr(m.deadLetterReason) : ''}</td>
+      <td dir="ltr" style="max-width:260px;overflow:hidden;text-overflow:ellipsis">${esc(decode(m.bodyBase64).slice(0, 80))}</td>
+      <td class="actions"><button class="ghost" onclick="showMsg(${i})">${t('view')}</button>${serving ? `
+          <button class="ghost" onclick="resend(${m.sequenceNumber})">${t(isDlq ? 'resubmit' : 'resend')}</button>
+          <button class="ghost" onclick="deleteMsg(${m.sequenceNumber})">${t('delete')}</button>` : ''}</td></tr>`).join('')
+      || `<tr><td colspan="7" class="muted">${t('(empty)')}</td></tr>`;
     await loadDlGroups(isDlq ? path : null);
   } catch (e) { toast(e.message, true); }
 }
 let dlGroups = [];
-function ago(t) { const s = (Date.now() - new Date(t)) / 1000; return s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${(s / 3600).toFixed(1)} h` : `${(s / 86400).toFixed(1)} days`; }
 async function loadDlGroups(path) {
   const box = $('dlGroupsBox');
   if (!path || !serving) { box.style.display = 'none'; dlGroups = []; return; }
   try { dlGroups = await call('GET', `/api/deadletters/groups/${enc(path)}`); } catch { box.style.display = 'none'; return; }
   box.style.display = dlGroups.length ? '' : 'none';
   $('dlGroups').innerHTML = dlGroups.map((g, i) => `<tr>
-    <td><span class="tag">${esc(g.id)}</span></td><td class="num">${g.count}${g.locked ? ` <span title="locked by a receiver">(${g.locked} locked)</span>` : ''}</td>
-    <td class="dl">${esc(g.reason)}</td><td title="${esc(new Date(g.firstUtc).toLocaleString())}">${ago(g.firstUtc)} ago</td><td>${ago(g.lastUtc)} ago</td>
-    <td style="max-width:320px;overflow:hidden;text-overflow:ellipsis" title="${esc(g.exampleDescription)}">${esc(g.errorPattern || '-')}</td>
-    <td><button class="ghost" onclick="dlGroupAction(${i}, 'resend')">resend group</button> <button class="ghost" onclick="dlGroupAction(${i}, 'delete')">delete group</button></td></tr>`).join('');
+    <td><span class="tag">${esc(g.id)}</span></td><td class="num">${g.count}${g.locked ? ` <span title="${t('locked by a receiver')}">${t('({0} locked)', g.locked)}</span>` : ''}</td>
+    <td class="dl">${ltr(g.reason)}</td><td title="${esc(dateTime(g.firstUtc))}">${sinceAgo(g.firstUtc)}</td><td>${sinceAgo(g.lastUtc)}</td>
+    <td dir="ltr" style="max-width:320px;overflow:hidden;text-overflow:ellipsis" title="${esc(g.exampleDescription)}">${esc(g.errorPattern || '-')}</td>
+    <td class="actions"><button class="ghost" onclick="dlGroupAction(${i}, 'resend')">${t('resend group')}</button> <button class="ghost" onclick="dlGroupAction(${i}, 'delete')">${t('delete group')}</button></td></tr>`).join('');
 }
 async function dlGroupAction(i, action) {
   const g = dlGroups[i], url = `/api/deadletters/${action}/${enc(currentPath)}?group=${encodeURIComponent(g.id)}&upTo=${g.maxSequenceNumber}`;
   try {
     const dry = await call('POST', url + '&dryRun=true');
-    const what = action === 'resend' ? `Send ${dry.done} message(s) back to ${g.sources.join(', ') || 'where they failed'}` : `Delete ${dry.done} message(s) for good`;
-    if (!confirm(`${what}?\n\nGroup ${g.id}: ${g.reason}\n${g.errorPattern}${dry.skippedLocked ? `\n\n${dry.skippedLocked} locked message(s) will be skipped.` : ''}`)) return;
+    const what = action === 'resend' ? t('Send {0} message(s) back to {1}', dry.done, g.sources.join(', ') || t('where they failed')) : t('Delete {0} message(s) for good', dry.done);
+    if (!confirm(`${what}?\n\n${t('Group {0}: {1}', g.id, g.reason)}\n${g.errorPattern}${dry.skippedLocked ? '\n\n' + t('{0} locked message(s) will be skipped.', dry.skippedLocked) : ''}`)) return;
     const r = await call('POST', url);
-    toast(`${action === 'resend' ? 'Resent' : 'Deleted'} ${r.done} of ${r.matched}${r.failed ? `, ${r.failed} failed: ${r.firstError}` : ''}`, r.failed > 0);
+    toast(t(action === 'resend' ? 'Resent {0} of {1}' : 'Deleted {0} of {1}', r.done, r.matched) + (r.failed ? t(', {0} failed: {1}', r.failed, r.firstError) : ''), r.failed > 0);
     peek(currentPath); refresh();
   } catch (e) { toast(e.message, true); }
 }
@@ -287,16 +469,16 @@ function showMsg(i) {
 }
 async function resend(seq) {
   const isDlq = currentPath.endsWith('/$deadletter');
-  const to = prompt(isDlq ? `Resubmit #${seq} to (empty = where it failed):` : `Send a copy of #${seq} to (empty = same entity):`, '');
+  const to = prompt(t(isDlq ? 'Resubmit #{0} to (empty = where it failed):' : 'Send a copy of #{0} to (empty = same entity):', seq), '');
   if (to === null) return;
   try {
     const r = await call('POST', `/api/messages/resend/${enc(currentPath)}?seq=${seq}${to ? '&to=' + encodeURIComponent(to) : ''}`);
-    toast(`Resent to ${r.delivered} destination(s)`); peek(currentPath); refresh();
+    toast(t('Resent to {0} destination(s)', r.delivered)); peek(currentPath); refresh();
   } catch (e) { toast(e.message, true); }
 }
 async function deleteMsg(seq) {
-  if (!confirm(`Delete message #${seq} from ${currentPath}?`)) return;
-  try { await call('DELETE', `/api/messages/${enc(currentPath)}?seq=${seq}`); toast('Deleted'); peek(currentPath); refresh(); }
+  if (!confirm(t('Delete message #{0} from {1}?', seq, currentPath))) return;
+  try { await call('DELETE', `/api/messages/${enc(currentPath)}?seq=${seq}`); toast(t('Deleted')); peek(currentPath); refresh(); }
   catch (e) { toast(e.message, true); }
 }
 async function loadAudit() {
@@ -305,12 +487,12 @@ async function loadAudit() {
   if (!r.ok) { $('auditSection').style.display = 'none'; return; }
   $('auditSection').style.display = '';
   const rows = await r.json();
-  $('audit').innerHTML = rows.map(e => `<tr><td>${new Date(e.timeUtc).toLocaleTimeString()}</td>
-    <td class="${e.result === 'ok' ? '' : 'dl'}">${esc(e.result)}</td><td>${esc(e.actor)}</td><td>${esc(e.action)}</td><td>${esc(e.target)}</td></tr>`).join('')
-    || '<tr><td colspan="5" style="color:var(--muted)">No management actions yet.</td></tr>';
+  $('audit').innerHTML = rows.map(e => `<tr><td>${esc(timeOnly(e.timeUtc))}</td>
+    <td class="${e.result === 'ok' ? '' : 'dl'}">${esc(auditResult(e.result))}</td><td>${ltr(e.actor)}</td><td>${ltr(e.action)}</td><td>${ltr(e.target)}</td></tr>`).join('')
+    || `<tr><td colspan="5" class="muted">${t('No management actions yet.')}</td></tr>`;
 }
-async function purge(path) { if (!confirm(`Purge all messages in ${path}?`)) return; try { const r = await call('DELETE', `/api/messages/${enc(path)}`); toast(`Purged ${r.purged}`); refresh(); } catch (e) { toast(e.message, true); } }
-async function resubmit(path) { try { const r = await call('POST', `/api/resubmit/${enc(path)}`); toast(`Resubmitted ${r.resubmitted}`); refresh(); } catch (e) { toast(e.message, true); } }
+async function purge(path) { if (!confirm(t('Purge all messages in {0}?', path))) return; try { const r = await call('DELETE', `/api/messages/${enc(path)}`); toast(t('Purged {0}', r.purged)); refresh(); } catch (e) { toast(e.message, true); } }
+async function resubmit(path) { try { const r = await call('POST', `/api/resubmit/${enc(path)}`); toast(t('Resubmitted {0}', r.resubmitted)); refresh(); } catch (e) { toast(e.message, true); } }
 async function send() {
   try {
     const delay = +$('sendDelay').value || 0;
@@ -318,7 +500,7 @@ async function send() {
       properties: $('sendProps').value ? JSON.parse($('sendProps').value) : null,
       scheduledEnqueueTimeUtc: delay ? new Date(Date.now() + delay * 1000).toISOString() : null };
     const r = await call('POST', `/api/send/${enc($('sendPath').value)}`, [msg]);
-    toast(`Sent · delivered to ${r.delivered} destination(s)`); refresh();
+    toast(t('Sent · delivered to {0} destination(s)', r.delivered)); refresh();
   } catch (e) { toast(e.message, true); }
 }
 async function loadKeys() {
@@ -327,14 +509,14 @@ async function loadKeys() {
   if (!r.ok) { $('keysSection').style.display = 'none'; return; }  // needs a broker-wide Manage key
   $('keysSection').style.display = '';
   const keys = await r.json();
-  $('keys').innerHTML = keys.map(k => `<tr><td>${k.name}</td><td>${k.rights}</td><td>${k.entities.length ? k.entities.join(', ') : '*'}</td><td>${k.requestsPerSecond ? k.requestsPerSecond + '/s' : '–'}</td>
-    <td>${k.lastUsedUtc ? new Date(k.lastUsedUtc).toLocaleTimeString() : '–'}</td>
-    <td>${k.source === 'api' ? `<button class="ghost" onclick="rotateKey('${k.name}')">rotate</button> <button class="ghost" onclick="deleteKey('${k.name}')">delete</button>` : '<span class="tag">config</span>'}</td></tr>`).join('')
-    || '<tr><td colspan="6" style="color:var(--muted)">No keys: the broker is open (development mode). The first key must include Manage.</td></tr>';
+  $('keys').innerHTML = keys.map(k => `<tr><td>${ltr(k.name)}</td><td><bdi>${esc(k.rights)}</bdi></td><td><bdi>${esc(k.entities.length ? k.entities.join(', ') : '*')}</bdi></td><td>${k.requestsPerSecond ? k.requestsPerSecond + '/s' : '–'}</td>
+    <td>${k.lastUsedUtc ? esc(timeOnly(k.lastUsedUtc)) : '–'}</td>
+    <td>${k.source === 'api' ? `<button class="ghost" data-name="${esc(k.name)}" onclick="rotateKey(this.dataset.name)">${t('rotate')}</button> <button class="ghost" data-name="${esc(k.name)}" onclick="deleteKey(this.dataset.name)">${t('delete')}</button>` : `<span class="tag">${t('config')}</span>`}</td></tr>`).join('')
+    || `<tr><td colspan="6" class="muted">${t('No keys: the broker is open (development mode). The first key must include Manage.')}</td></tr>`;
 }
 function showSecret(r) {
   const box = $('keySecret'); box.style.display = 'block';
-  box.textContent = `Key "${r.key.name}" secret (shown only once, copy it now):\n\n${r.secret}`;
+  box.textContent = `${t('Key "{0}" secret (shown only once, copy it now):', r.key.name)}\n\n${r.secret}`;
 }
 async function createKey() {
   try {
@@ -345,41 +527,40 @@ async function createKey() {
     const r = await call('POST', '/api/keys', { name: $('kName').value, rights: rights || 'None', entities, requestsPerSecond: rps });
     showSecret(r);
     if (wasOpen && rights.includes('Manage')) { apiKey = r.secret; try { sessionStorage.setItem('nexusmq-key', apiKey); } catch {} }
-    toast('Key created'); loadKeys();
+    toast(t('Key created')); loadKeys();
   } catch (e) { toast(e.message, true); }
 }
 async function rotateKey(name) {
-  const grace = prompt(`Rotate "${name}". Keep the old secret working for how many seconds?`, '300');
+  const grace = prompt(t('Rotate "{0}". Keep the old secret working for how many seconds?', name), '300');
   if (grace === null) return;
   try { const r = await call('POST', `/api/keys/${encodeURIComponent(name)}/rotate?graceSeconds=${+grace || 0}`); showSecret(r); loadKeys(); }
   catch (e) { toast(e.message, true); }
 }
 async function deleteKey(name) {
-  if (!confirm(`Delete key "${name}"? Apps using it will stop working.`)) return;
-  try { await call('DELETE', `/api/keys/${encodeURIComponent(name)}`); toast('Key deleted'); loadKeys(); } catch (e) { toast(e.message, true); }
+  if (!confirm(t('Delete key "{0}"? Apps using it will stop working.', name))) return;
+  try { await call('DELETE', `/api/keys/${encodeURIComponent(name)}`); toast(t('Key deleted')); loadKeys(); } catch (e) { toast(e.message, true); }
 }
-async function createQueue() { try { await call('PUT', `/api/queues/${encodeURIComponent($('qName').value)}`); toast('Queue created'); refresh(); } catch (e) { toast(e.message, true); } }
-async function createTopic() { try { await call('PUT', `/api/topics/${encodeURIComponent($('tName').value)}`); toast('Topic created'); refresh(); } catch (e) { toast(e.message, true); } }
+async function createQueue() { try { await call('PUT', `/api/queues/${encodeURIComponent($('qName').value)}`); toast(t('Queue created')); refresh(); } catch (e) { toast(e.message, true); } }
+async function createTopic() { try { await call('PUT', `/api/topics/${encodeURIComponent($('tName').value)}`); toast(t('Topic created')); refresh(); } catch (e) { toast(e.message, true); } }
 async function createSub() {
   try {
     const pattern = $('sPattern').value;
     await call('PUT', `/api/topics/${encodeURIComponent($('sTopic').value)}/subscriptions/${encodeURIComponent($('sName').value)}`,
       { rules: pattern ? [{ name: 'pattern', subjectPattern: pattern }] : null });
-    toast('Subscription created'); refresh();
+    toast(t('Subscription created')); refresh();
   } catch (e) { toast(e.message, true); }
 }
-async function createExchange() { try { await call('PUT', `/api/exchanges/${encodeURIComponent($('eName').value)}`, { type: $('eType').value }); toast('Exchange created'); refresh(); } catch (e) { toast(e.message, true); } }
-async function bind() { try { await call('POST', '/api/bindings', { exchange: $('bEx').value, routingKey: $('bKey').value, destination: $('bDest').value }); toast('Bound'); refresh(); } catch (e) { toast(e.message, true); } }
+async function createExchange() { try { await call('PUT', `/api/exchanges/${encodeURIComponent($('eName').value)}`, { type: $('eType').value }); toast(t('Exchange created')); refresh(); } catch (e) { toast(e.message, true); } }
+async function bind() { try { await call('POST', '/api/bindings', { exchange: $('bEx').value, routingKey: $('bKey').value, destination: $('bDest').value }); toast(t('Bound')); refresh(); } catch (e) { toast(e.message, true); } }
 async function loadRole() {
-  try { const h = await (await fetch(API + '/health')).json(); $('roleBadge').textContent = h.role || ''; $('roleBadge').style.background = h.role === 'Standby' ? '#5a3b12' : '#1f4d33'; } catch {}
+  try { const h = await (await fetch(API + '/health')).json(); $('roleBadge').textContent = h.role ? t(h.role) : ''; $('roleBadge').style.background = h.role === 'Standby' ? '#5a3b12' : '#1f4d33'; } catch {}
 }
 // ------------------------------------------------------------------ servers (Raft cluster or primary/standby)
 let serving = true; // false on a follower/standby: entity panels read that server's own copy (?stale=true)
-function ago(ms) { return ms == null ? 'never' : ms < 1000 ? `${ms} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 60000)} min`; }
 function health(ms) { // a peer answers every heartbeat (250 ms by default); the election timeout is 1.5 s
-  if (ms == null || ms > 5000) return ['var(--bad)', 'unreachable'];
-  if (ms > 1500) return ['var(--warn)', 'slow'];
-  return ['var(--ok)', 'ok'];
+  if (ms == null || ms > 5000) return ['var(--bad)', t('unreachable')];
+  if (ms > 1500) return ['var(--warn)', t('slow')];
+  return ['var(--ok)', t('ok')];
 }
 function dashboardOn(url) { return url ? url.replace(/\/$/, '') + location.pathname : null; }
 function showBanner(html) { const b = $('clusterBanner'); b.style.display = html ? '' : 'none'; b.innerHTML = html || ''; }
@@ -402,125 +583,123 @@ async function loadCluster() {
   $('clusterSection').style.display = '';
   if (c) renderRaft(st, c); else renderPair(st);
 }
+const th = (...cols) => '<tr>' + cols.map(c => c.startsWith('#') ? `<th class="num">${t(c.slice(1))}</th>` : `<th>${c ? t(c) : ''}</th>`).join('') + '</tr>';
 function renderRaft(st, c) {
-  $('clusterMode').textContent = 'Raft cluster';
+  $('clusterMode').textContent = t('Raft cluster');
   const leading = c.role === 'Leader';
   setServing(leading && c.leaderReady);
-  $('clusterSummary').innerHTML = `This server: <b>${esc(c.nodeId)}</b> · ${esc(c.role)}${c.isVoter ? '' : ' (not a voter)'} · term ${c.term} ·
-    log ${c.lastLogIndex} · committed ${c.commitIndex} · applied ${c.lastApplied}`;
+  $('clusterSummary').innerHTML = t('This server: <b>{0}</b> · {1}{2} · term {3} · log {4} · committed {5} · applied {6}',
+    ltr(c.nodeId), esc(t(c.role)), c.isVoter ? '' : t(' (not a voter)'), c.term, c.lastLogIndex, c.commitIndex, c.lastApplied);
   $('clusterAdd').style.display = leading ? '' : 'none';
-  $('clusterHead').innerHTML = '<tr><th>Server</th><th>URL</th><th>Role</th><th>Health</th><th class="num">Behind</th><th>Last answer</th><th></th></tr>';
+  $('clusterHead').innerHTML = th('Server', 'URL', 'Role', 'Health', '#Behind', 'Last answer', '');
   const member = c.members.some(m => m.id === c.nodeId) || c.learners.some(m => m.id === c.nodeId);
   if (!leading && !member) {
     // Removed from the cluster, or started in join mode and not added yet: no leader will contact this server.
     const others = c.members.map(m => m.url && `<a href="${esc(dashboardOn(m.url))}">${esc(m.id)}</a>`).filter(x => x).join(', ');
     showBanner(c.members.length
-      ? `This server (<b>${esc(c.nodeId)}</b>) is <b>not a member</b> of the cluster: it was removed, so it gets no data and takes no part in votes.
-         Shut it down, or add it back from a member's dashboard: ${others}.`
-      : `This server (<b>${esc(c.nodeId)}</b>) is waiting to join: add it from the leader's dashboard (<b>Add server</b>) with this server's URL.`);
-    $('cluster').innerHTML = c.members.map(m => `<tr><td>${esc(m.id)}</td><td>${esc(m.url || '')}</td><td>Voter</td>
+      ? t('This server (<b>{0}</b>) is <b>not a member</b> of the cluster: it was removed, so it gets no data and takes no part in votes. Shut it down, or add it back from a member\'s dashboard: {1}.', ltr(c.nodeId), others)
+      : t('This server (<b>{0}</b>) is waiting to join: add it from the leader\'s dashboard (<b>Add server</b>) with this server\'s URL.', ltr(c.nodeId)));
+    $('cluster').innerHTML = c.members.map(m => `<tr><td>${ltr(m.id)}</td><td>${ltr(m.url || '')}</td><td>${t('Voter')}</td>
       <td class="muted">–</td><td class="num muted">–</td><td class="muted">–</td><td></td></tr>`).join('');
     return;
   }
   if (!leading) {
     const link = dashboardOn(st.leaderUrl);
     showBanner(link
-      ? `This server is a <b>${esc(c.role.toLowerCase())}</b>: clients are sent to the leader <b>${esc(c.leaderId)}</b>. Open the <a href="${esc(link)}">leader's dashboard</a> to manage messages and servers.`
-      : 'No leader right now: an election is running (it usually takes 1–3 s). Writes wait until a leader is elected.');
-    $('cluster').innerHTML = c.members.map(m => `<tr><td>${esc(m.id)}${m.id === c.nodeId ? ' <span class="tag">this</span>' : ''}</td><td>${esc(m.url || '')}</td>
-      <td>${m.id === c.leaderId ? '<b>Leader</b>' : 'Voter'}</td><td class="muted">–</td><td class="num muted">–</td><td class="muted">–</td><td></td></tr>`).join('');
+      ? t('This server is a <b>{0}</b>: clients are sent to the leader <b>{1}</b>. Open the <a href="{2}">leader\'s dashboard</a> to manage messages and servers.', esc(t(c.role)), ltr(c.leaderId), esc(link))
+      : t('No leader right now: an election is running (it usually takes 1–3 s). Writes wait until a leader is elected.'));
+    $('cluster').innerHTML = c.members.map(m => `<tr><td>${ltr(m.id)}${m.id === c.nodeId ? ` <span class="tag">${t('this')}</span>` : ''}</td><td>${ltr(m.url || '')}</td>
+      <td>${m.id === c.leaderId ? `<b>${t('Leader')}</b>` : t('Voter')}</td><td class="muted">–</td><td class="num muted">–</td><td class="muted">–</td><td></td></tr>`).join('');
     return;
   }
-  showBanner(c.leaderReady ? '' : 'Just elected: finishing the hand-over (applying the log) before serving clients.');
+  showBanner(c.leaderReady ? '' : t('Just elected: finishing the hand-over (applying the log) before serving clients.'));
   const row = (m, role) => {
     const self = m.id === c.nodeId;
     const behind = self ? 0 : Math.max(0, c.lastLogIndex - (c.peerMatchIndex[m.id] ?? 0));
     const ms = self ? 0 : c.peerLastContactMs[m.id];
-    const [color, label] = self ? ['var(--ok)', 'ok'] : health(ms);
-    const action = role === 'Learner' ? '<span class="muted">catching up…</span>'
-      : (self ? '' : `<button class="ghost" data-id="${esc(m.id)}" title="Hand the leader role to this server (e.g. before restarting the leader)" onclick="makeLeader(this.dataset.id)">make leader</button> `)
-        + `<button class="ghost" data-id="${esc(m.id)}" onclick="removeMember(this.dataset.id, ${self})">remove</button>`;
-    return `<tr><td>${esc(m.id)}${self ? ' <span class="tag">this</span>' : ''}</td><td>${esc(m.url || '')}</td><td>${self ? '<b>Leader</b>' : role}</td>
-      <td><span class="dot" style="background:${color}"></span>${label}</td><td class="num">${behind}</td><td>${self ? '–' : ago(ms)}</td><td>${action}</td></tr>`;
+    const [color, label] = self ? ['var(--ok)', t('ok')] : health(ms);
+    const action = role === 'Learner' ? `<span class="muted">${t('catching up…')}</span>`
+      : (self ? '' : `<button class="ghost" data-id="${esc(m.id)}" title="${t('Hand the leader role to this server (e.g. before restarting the leader)')}" onclick="makeLeader(this.dataset.id)">${t('make leader')}</button> `)
+        + `<button class="ghost" data-id="${esc(m.id)}" onclick="removeMember(this.dataset.id, ${self})">${t('remove')}</button>`;
+    return `<tr><td>${ltr(m.id)}${self ? ` <span class="tag">${t('this')}</span>` : ''}</td><td>${ltr(m.url || '')}</td><td>${self ? `<b>${t('Leader')}</b>` : t(role)}</td>
+      <td><span class="dot" style="background:${color}"></span>${label}</td><td class="num">${behind}</td><td>${self ? '–' : agoMs(ms)}</td><td>${action}</td></tr>`;
   };
   const voters = c.members.length, majority = Math.floor(voters / 2) + 1;
-  const healthy = c.members.filter(m => m.id === c.nodeId || health(c.peerLastContactMs[m.id])[1] !== 'unreachable').length;
+  const healthy = c.members.filter(m => m.id === c.nodeId || (c.peerLastContactMs[m.id] ?? Infinity) <= 5000).length;
   $('cluster').innerHTML = [...c.members.map(m => row(m, 'Follower')), ...c.learners.map(m => row(m, 'Learner'))].join('');
-  $('clusterSummary').innerHTML += ` · <b style="color:${healthy < majority ? 'var(--bad)' : healthy === majority && voters > 1 ? 'var(--warn)' : 'var(--ok)'}">${healthy}/${voters} voters reachable</b>
-    (majority ${majority}; it can lose ${Math.max(0, healthy - majority)} more)`;
+  $('clusterSummary').innerHTML += ` · <b style="color:${healthy < majority ? 'var(--bad)' : healthy === majority && voters > 1 ? 'var(--warn)' : 'var(--ok)'}">${t('{0}/{1} voters reachable', healthy, voters)}</b>
+    ${t('(majority {0}; it can lose {1} more)', majority, Math.max(0, healthy - majority))}`;
 }
 function renderPair(st) {
-  $('clusterMode').textContent = 'Primary + standby';
+  $('clusterMode').textContent = t('Primary + standby');
   $('clusterAdd').style.display = 'none';
-  $('clusterHead').innerHTML = '<tr><th>Server</th><th>Role</th><th class="num">Position</th><th class="num">Behind</th><th>Last contact</th></tr>';
+  $('clusterHead').innerHTML = th('Server', 'Role', '#Position', '#Behind', 'Last contact');
   if (st.role === 'Standby') {
     setServing(false);
     const link = dashboardOn(st.primaryUrl);
-    showBanner(`This server is the <b>standby</b>: it copies the primary and takes over ${st.autoFailover ? 'automatically' : 'when promoted'}.` +
-      (link ? ` Open the <a href="${esc(link)}">primary's dashboard</a> to manage messages.` : ''));
+    showBanner(t('This server is the <b>standby</b>: it copies the primary and takes over {0}.', t(st.autoFailover ? 'automatically' : 'when promoted')) +
+      (link ? t(' Open the <a href="{0}">primary\'s dashboard</a> to manage messages.', esc(link)) : ''));
     const behind = st.primaryPosition != null ? Math.max(0, st.primaryPosition - st.position) : '–';
-    const [color, label] = st.connectedToPrimary ? health(st.secondsSinceContact * 1000) : ['var(--bad)', 'disconnected'];
-    $('clusterSummary').innerHTML = `Auto-failover: ${st.autoFailover ? 'on' : 'off'}`;
-    $('cluster').innerHTML = `<tr><td>${esc(st.primaryUrl || '?')}</td><td>Primary</td><td class="num">${st.primaryPosition ?? '–'}</td><td class="num">–</td><td>–</td></tr>
-      <tr><td>this server</td><td>Standby</td><td class="num">${st.position}</td><td class="num">${behind}</td>
-      <td><span class="dot" style="background:${color}"></span>${label} · ${st.secondsSinceContact != null ? ago(st.secondsSinceContact * 1000) : 'never'}</td></tr>`;
+    const [color, label] = st.connectedToPrimary ? health(st.secondsSinceContact * 1000) : ['var(--bad)', t('disconnected')];
+    $('clusterSummary').innerHTML = t('Auto-failover: {0}', t(st.autoFailover ? 'on' : 'off'));
+    $('cluster').innerHTML = `<tr><td>${ltr(st.primaryUrl || '?')}</td><td>${t('Primary')}</td><td class="num">${st.primaryPosition ?? '–'}</td><td class="num">–</td><td>–</td></tr>
+      <tr><td>${t('this server')}</td><td>${t('Standby')}</td><td class="num">${st.position}</td><td class="num">${behind}</td>
+      <td><span class="dot" style="background:${color}"></span>${label} · ${st.secondsSinceContact != null ? agoMs(st.secondsSinceContact * 1000) : t('never')}</td></tr>`;
     return;
   }
   setServing(true);
-  showBanner(st.standbys.length ? '' : 'No standby is connected: this server runs alone until one connects.');
-  $('clusterSummary').innerHTML = st.promotedUtc ? `Promoted to primary at ${new Date(st.promotedUtc).toLocaleString()}` : '';
-  $('cluster').innerHTML = `<tr><td>this server</td><td><b>Primary</b></td><td class="num">${st.position}</td><td class="num">0</td><td>–</td></tr>` +
+  showBanner(st.standbys.length ? '' : t('No standby is connected: this server runs alone until one connects.'));
+  $('clusterSummary').innerHTML = st.promotedUtc ? esc(t('Promoted to primary at {0}', dateTime(st.promotedUtc))) : '';
+  $('cluster').innerHTML = `<tr><td>${t('this server')}</td><td><b>${t('Primary')}</b></td><td class="num">${st.position}</td><td class="num">0</td><td>–</td></tr>` +
     st.standbys.map(s => {
       const ms = Date.now() - new Date(s.lastSentUtc).getTime(); const [color, label] = health(ms);
-      return `<tr><td>${esc(s.remoteIp || 'standby')}</td><td>Standby</td><td class="num">${s.sentPosition}</td><td class="num">${Math.max(0, st.position - s.sentPosition)}</td>
-        <td><span class="dot" style="background:${color}"></span>${label} · ${ago(ms)}</td></tr>`;
+      return `<tr><td>${ltr(s.remoteIp || 'standby')}</td><td>${t('Standby')}</td><td class="num">${s.sentPosition}</td><td class="num">${Math.max(0, st.position - s.sentPosition)}</td>
+        <td><span class="dot" style="background:${color}"></span>${label} · ${agoMs(ms)}</td></tr>`;
     }).join('');
 }
 async function addMember() {
   const id = $('cId').value.trim(), url = $('cUrl').value.trim();
-  if (!id || !url) { toast('Give the new server an id and a URL', true); return; }
-  const btn = $('cAddBtn'); btn.disabled = true; btn.textContent = 'Adding… (catching up)';
-  try { await call('POST', '/api/cluster/members', { id, url }); toast(`Server ${id} joined the cluster`); $('cId').value = $('cUrl').value = ''; }
+  if (!id || !url) { toast(t('Give the new server an id and a URL'), true); return; }
+  const btn = $('cAddBtn'); btn.disabled = true; btn.textContent = t('Adding… (catching up)');
+  try { await call('POST', '/api/cluster/members', { id, url }); toast(t('Server {0} joined the cluster', id)); $('cId').value = $('cUrl').value = ''; }
   catch (e) { toast(e.message, true); }
-  finally { btn.disabled = false; btn.textContent = 'Add server'; loadCluster(); }
+  finally { btn.disabled = false; btn.textContent = t('Add server'); loadCluster(); }
 }
 async function makeLeader(id) {
-  if (!confirm(`Hand the leader role to "${id}"?\n\nWrites pause for a moment while it takes over; clients follow it by themselves. Use this before restarting or updating this server.`)) return;
+  if (!confirm(t('Hand the leader role to "{0}"?\n\nWrites pause for a moment while it takes over; clients follow it by themselves. Use this before restarting or updating this server.', id))) return;
   try {
     const r = await call('POST', `/api/cluster/leader/transfer?to=${encodeURIComponent(id)}`);
     const link = dashboardOn(r.url);
-    toast(`${r.leader} is now the leader`);
-    if (link) showBanner(`<b>${esc(r.leader)}</b> is now the leader. Open <a href="${esc(link)}">its dashboard</a> to manage messages.`);
+    toast(t('{0} is now the leader', r.leader));
+    if (link) showBanner(t('<b>{0}</b> is now the leader. Open <a href="{1}">its dashboard</a> to manage messages.', esc(r.leader), esc(link)));
   } catch (e) { toast(e.message, true); }
   loadCluster();
 }
 async function removeMember(id, self) {
   const msg = self
-    ? `Remove "${id}" (this server, the current leader) from the cluster?\n\nIt hands over to another server and stops being a member. Shut it down afterwards.`
-    : `Remove "${id}" from the cluster?\n\nShut that server down afterwards. The cluster must keep a majority while you do this.`;
+    ? t('Remove "{0}" (this server, the current leader) from the cluster?\n\nIt hands over to another server and stops being a member. Shut it down afterwards.', id)
+    : t('Remove "{0}" from the cluster?\n\nShut that server down afterwards. The cluster must keep a majority while you do this.', id);
   if (!confirm(msg)) return;
-  try { await call('DELETE', `/api/cluster/members/${encodeURIComponent(id)}`); toast(`Server ${id} removed`); }
+  try { await call('DELETE', `/api/cluster/members/${encodeURIComponent(id)}`); toast(t('Server {0} removed', id)); }
   catch (e) { toast(e.message, true); }
   loadCluster();
 }
 // Alerts that Prometheus Alertmanager sent to this server (every server keeps its own list). Hidden until one arrives.
+// The alert texts come from the alert rules and stay as written there.
 async function loadAlerts() {
   try {
     const list = await call('GET', '/api/alerts');
     const firing = list.filter(a => a.status === 'firing').length;
     $('alertsSection').style.display = list.length ? '' : 'none';
-    $('alertsCount').textContent = firing ? `${firing} firing` : 'all resolved';
-    $('alerts').innerHTML = list.map(a => `<tr class="${a.status === 'firing' ? '' : 'resolved'}"><td>${esc(a.status)}</td>
-      <td class="sev-${esc(a.severity)}">${esc(a.severity || '—')}</td><td title="${esc(Object.entries(a.labels || {}).map(([k, v]) => k + '=' + v).join(', '))}">${esc(a.name)}</td>
-      <td>${esc(a.summary)}${a.description ? `<div class="muted">${esc(a.description)}</div>` : ''}${
-        /^https?:\/\//.test(a.runbookUrl || '') ? ` <a href="${esc(a.runbookUrl)}" target="_blank" rel="noopener">what to do</a>` : ''}</td>
-      <td>${new Date(a.status === 'firing' ? a.startsAt : (a.endsAt || a.receivedAt)).toLocaleString()}</td></tr>`).join('');
+    $('alertsCount').textContent = firing ? t('{0} firing', firing) : t('all resolved');
+    $('alerts').innerHTML = list.map(a => `<tr class="${a.status === 'firing' ? '' : 'resolved'}"><td>${t(a.status)}</td>
+      <td class="sev-${esc(a.severity)}">${a.severity ? t(a.severity) : '—'}</td><td title="${esc(Object.entries(a.labels || {}).map(([k, v]) => k + '=' + v).join(', '))}">${ltr(a.name)}</td>
+      <td><bdi>${esc(a.summary)}</bdi>${a.description ? `<div class="muted"><bdi>${esc(a.description)}</bdi></div>` : ''}${
+        /^https?:\/\//.test(a.runbookUrl || '') ? ` <a href="${esc(a.runbookUrl)}" target="_blank" rel="noopener">${t('what to do')}</a>` : ''}</td>
+      <td>${esc(dateTime(a.status === 'firing' ? a.startsAt : (a.endsAt || a.receivedAt)))}</td></tr>`).join('');
   } catch { $('alertsSection').style.display = 'none'; } // no Monitor right, or an older server
 }
-loadCluster(); setInterval(loadCluster, 2000);
-loadAlerts(); setInterval(loadAlerts, 10000);
 // This server's scheduled backups (NexusMQ:Backup:Every). Hidden when they are off or the key lacks Monitor.
-function ago(t) { const s = (Date.now() - new Date(t)) / 1000; return s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${(s / 3600).toFixed(1)} h` : `${(s / 86400).toFixed(1)} days`; }
 async function loadBackups() {
   try {
     const b = await call('GET', '/api/backup/status');
@@ -528,15 +707,17 @@ async function loadBackups() {
     if (!b.enabled) return;
     const failing = b.lastError && (!b.lastSuccessUtc || new Date(b.lastFailureUtc) > new Date(b.lastSuccessUtc));
     const old = b.lastSuccessUtc && (Date.now() - new Date(b.lastSuccessUtc)) / 1000 > 2 * b.everySeconds + 60;
-    $('backupTag').textContent = failing ? 'failing' : b.skipped ? 'left to another server' : old ? 'overdue' : 'ok';
+    $('backupTag').textContent = t(failing ? 'failing' : b.skipped ? 'left to another server' : old ? 'overdue' : 'ok');
     $('backupInfo').innerHTML = [
-      `Every ${esc(ago(Date.now() - b.everySeconds * 1000))}, keeping ${b.keep}, in <code>${esc(b.folder)}</code>.`,
-      b.lastSuccessUtc ? `Last: ${esc(ago(b.lastSuccessUtc))} ago (<code>${esc(b.lastFile || '')}</code>).` : 'None written yet.',
-      b.skipped ? `Skipping: ${esc(b.skipped)}.` : '',
-      failing ? `<b>Last attempt failed:</b> ${esc(b.lastError)}` : '',
-      b.nextDueUtc ? `Next: ${esc(new Date(b.nextDueUtc).toLocaleString())}.` : ''].filter(x => x).join(' ');
+      t('Every {0}, keeping {1}, in {2}.', esc(duration(b.everySeconds)), b.keep, `<code>${esc(b.folder)}</code>`),
+      b.lastSuccessUtc ? t('Last: {0} ago ({1}).', esc(since(b.lastSuccessUtc)), `<code>${esc(b.lastFile || '')}</code>`) : t('None written yet.'),
+      b.skipped ? t('Skipping: {0}.', `<bdi>${esc(b.skipped)}</bdi>`) : '',
+      failing ? t('<b>Last attempt failed:</b> {0}', `<bdi>${esc(b.lastError)}</bdi>`) : '',
+      b.nextDueUtc ? t('Next: {0}.', esc(dateTime(b.nextDueUtc))) : ''].filter(x => x).join(' ');
   } catch { $('backupSection').style.display = 'none'; }
 }
+loadCluster(); setInterval(loadCluster, 2000);
+loadAlerts(); setInterval(loadAlerts, 10000);
 loadBackups(); setInterval(loadBackups, 30000);
 loadRole(); setInterval(loadRole, 5000);
 refresh(); setInterval(refresh, 2000);

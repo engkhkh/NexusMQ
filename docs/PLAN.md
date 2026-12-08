@@ -626,6 +626,23 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   over HTTP (429, fill, policies, doctor warning and error, 400); a cluster whose new leader counts the bytes and whose drop
   survives another leader change; CLI regression. 344 tests.
 
+## Arabic dashboard (1.31)
+- The dashboard has an English / Arabic switch: the **العربية** / **English** button in the header, `?lang=ar|en` (remembered in
+  the browser), or the browser's language on the first visit. Arabic sets `dir="rtl"` on the page, so the layout mirrors
+  (CSS uses logical properties: `text-align:start/end`, `margin-inline-*`, `inset-inline-end`), with an Arabic-capable font stack.
+- One dictionary (`AR`) keyed by the English text; `t('...', args)` for everything the script writes, and a pass over the static
+  markup (text, placeholders, titles). Names that must match the CLI and docs stay as they are: entity names, reason codes, rights,
+  exchange types, and alert texts from Prometheus. Names, paths, URLs, bodies and errors are isolated (`<bdi>`, `dir="ltr"`) so
+  they read correctly inside Arabic text. Dates use `ar-u-ca-gregory-nu-latn`: Gregorian, digits 0–9 (`ar-SA` would be Hijri).
+- Found and fixed on the way: the page defined `ago()` three times and the last (taking a date) won, so the Servers panel's "Last
+  answer" read milliseconds as dates (about 20,000 days). Now `agoMs()` (milliseconds) and `since()` (a time), once each.
+- Wide tables fit better in both languages: headers and the buttons cell wrap, entity paths break after `/`.
+- `docs/GUIDE-AR.md` rewritten for the Arabic dashboard: switching language, every column and button with its English name,
+  consumers, fill level, dead-letter groups, activity, keys, servers, alerts, backups, the newer CLI commands and an Arabic ↔
+  English glossary. New screenshots (`docs/guide/ar-*.png`) taken in headless Chrome from a running demo; no script errors.
+- Tests: every `t('...')` text and every static text and title has an Arabic entry (fails when one is removed), the direction
+  switch, the date locale and the single duration helpers.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.

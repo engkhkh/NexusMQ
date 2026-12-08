@@ -150,7 +150,7 @@ if want cli; then
   check "metrics endpoint exposes counters" bash -c "curl -s localhost:5700/api/metrics | grep -q 'nexusmq_messages_sent_total{entity=\"clitest\"}'"
   check "dashboard is served" bash -c "curl -s localhost:5700/ | grep -q '<title>NexusMQ Dashboard</title>'"
   if command -v node >/dev/null; then
-    curl -s localhost:5700/ | python3 -c "import re,sys;print(re.search(r'<script>(.*)</script>',sys.stdin.read(),re.S).group(1))" > "$WORK/dash.js"
+    curl -s localhost:5700/ | python3 -c "import re,sys;print(chr(10).join(re.findall(r'<script>(.*?)</script>',sys.stdin.read(),re.S)))" > "$WORK/dash.js"
     check "dashboard JavaScript is valid" node --check "$WORK/dash.js"
   else skip "dashboard JavaScript check (node not installed)"; fi
 
