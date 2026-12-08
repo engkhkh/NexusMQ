@@ -453,6 +453,13 @@ for m in json.load(sys.stdin):
     stop "$(id_of_mx "$LP")"; sleep 1
     LP=$(for _ in $(seq 1 40); do L=$(leader_port 5733); [[ "$L" == 5733 ]] && { echo "$L"; break; }; sleep 0.5; done)
     check "mixed cluster: this version takes over with the remaining older server's vote" test "$LP" = 5733
+    if [[ "$LP" != 5733 ]]; then # say why: each server's view of the cluster, and the end of its log
+      for p in 5733 5734 5735; do
+        echo "    --- $p replication status:"; curl -s -m 3 -H 'X-Api-Key: master' "localhost:$p/api/replication/status" \
+          | python3 -c "import json,sys;c=json.load(sys.stdin).get('cluster') or {};print('     ',{k:c.get(k) for k in ['nodeId','role','term','leaderId','lastLogIndex','commitIndex','preVoteRounds','electionsStarted','leaderContactMs']})" 2>/dev/null || echo "      (no answer)"
+      done
+      for n in x y z; do echo "    --- $n.log (last lines):"; grep -vE '^\s*$' "$WORK/$n.log" | tail -n 25 | sed 's/^/      /'; done
+    fi
     check "mixed cluster: write confirmed" test "$(mx_send_ok 5733 three)" = 200
     check "mixed cluster: all three confirmed messages are there" test "$(mx_active 5733)" = 3
     for n in x y z; do stop $n; done
