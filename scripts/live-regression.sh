@@ -452,6 +452,16 @@ for m in json.load(sys.stdin):
     check "mixed cluster: this version rejoins without forcing an election" test "$(leader_port 5733)" = "$LP"
     stop "$(id_of_mx "$LP")"; sleep 1
     LP=$(for _ in $(seq 1 40); do L=$(leader_port 5733); [[ "$L" == 5733 ]] && { echo "$L"; break; }; sleep 0.5; done)
+    if [[ "$LP" != 5733 ]]; then
+      # Both are valid Raft outcomes: if the older server's election timer fired first, it won. Then hand the role to this
+      # version, which also needs the older server's vote (a transfer skips PreVote and the leader check, not the vote).
+      OTHER=$(leader_port 5733)
+      if [[ "$OTHER" == 5734 || "$OTHER" == 5735 ]]; then
+        echo "    (the older server $OTHER won the election first; handing the leader role to this version)"
+        curl -s -o /dev/null -X POST -H 'X-Api-Key: master' "localhost:$OTHER/api/cluster/leader/transfer?to=x"
+        LP=$(for _ in $(seq 1 40); do L=$(leader_port 5733); [[ "$L" == 5733 ]] && { echo "$L"; break; }; sleep 0.5; done)
+      fi
+    fi
     check "mixed cluster: this version takes over with the remaining older server's vote" test "$LP" = 5733
     if [[ "$LP" != 5733 ]]; then # say why: each server's view of the cluster, and the end of its log
       for p in 5733 5734 5735; do
