@@ -585,6 +585,33 @@ public sealed class ClusterTests : IDisposable
     }
 
     [Fact]
+    public async Task A_waiting_retry_keeps_its_time_after_a_leader_change()
+    {
+        using var client = new NexusClient(AllUrls, "master");
+        await client.Admin.CreateQueueAsync("retried", new NexusQueueOptions { RetryDelay = TimeSpan.FromSeconds(4), RetryBackoff = NexusRetryBackoff.Fixed });
+        await client.CreateSender("retried").SendMessageAsync(new NexusMessage("r"));
+        var receiver = client.CreateReceiver("retried");
+        var m = Assert.Single(await receiver.ReceiveMessagesAsync(1, TimeSpan.FromSeconds(5)));
+        await receiver.AbandonMessageAsync(m);
+        var due = Assert.Single(await receiver.PeekMessagesAsync(10)).RetryAfterUtc!.Value;
+
+        Kill(await LeaderId());
+        IReadOnlyList<NexusReceivedMessage>? peeked = null;
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (peeked is null && DateTime.UtcNow < until)
+        {
+            try { peeked = await receiver.PeekMessagesAsync(10); }
+            catch (NexusClientException) { await Task.Delay(200); }
+        }
+        Assert.Equal(due, Assert.Single(peeked!).RetryAfterUtc); // the new leader keeps the same time
+        if (DateTimeOffset.UtcNow < due.AddMilliseconds(-300))
+            Assert.Empty(await receiver.ReceiveMessagesAsync(1, TimeSpan.Zero)); // still waiting
+        var again = Assert.Single(await receiver.ReceiveMessagesAsync(1, TimeSpan.FromSeconds(10)));
+        Assert.True(DateTimeOffset.UtcNow >= due.AddMilliseconds(-50));
+        Assert.Equal(2, again.DeliveryCount);
+    }
+
+    [Fact]
     public async Task Restarted_node_catches_up()
     {
         var leader = await LeaderId();

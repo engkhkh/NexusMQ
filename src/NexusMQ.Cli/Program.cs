@@ -36,8 +36,8 @@ try
         {
             var stats = await admin.GetStatsAsync(cts.Token);
             if (json) { Out.Json(stats, jsonOut); break; }
-            Out.Table(["ENTITY", "KIND", "ACTIVE", "LOCKED", "SCHEDULED", "DEFERRED", "DLQ", "SESSIONS", "ENQUEUED", "COMPLETED", "SIZE", "FULL"],
-                stats.Select(s => new[] { s.Path, s.Kind, $"{s.Active}", $"{s.Locked}", $"{s.Scheduled}", $"{s.Deferred}", $"{s.DeadLetter}", $"{s.LockedSessions}", $"{s.TotalEnqueued}", $"{s.TotalCompleted}",
+            Out.Table(["ENTITY", "KIND", "ACTIVE", "RETRYING", "LOCKED", "SCHEDULED", "DEFERRED", "DLQ", "SESSIONS", "ENQUEUED", "COMPLETED", "SIZE", "FULL"],
+                stats.Select(s => new[] { s.Path, s.Kind, $"{s.Active}", $"{s.Retrying}", $"{s.Locked}", $"{s.Scheduled}", $"{s.Deferred}", $"{s.DeadLetter}", $"{s.LockedSessions}", $"{s.TotalEnqueued}", $"{s.TotalCompleted}",
                     Out.Bytes(s.SizeBytes), s.MaxSizeInMessages > 0 || s.MaxSizeInBytes > 0 ? Math.Round(s.FillRatio * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%" + (s.Overflow == "RejectNew" ? "" : $" ({Out.OverflowShort(s.Overflow)})") : "-" }));
             if (a.Has("stale"))
                 Console.WriteLine("(--stale: a follower or standby answers from its own copy; LOCKED, SESSIONS, ENQUEUED and COMPLETED are known only to the leader and show 0)");
@@ -105,7 +105,11 @@ try
             Out.Messages(msgs, json, jsonOut);
             foreach (var m in msgs)
             {
-                if (a.Has("abandon")) await receiver.AbandonMessageAsync(m, ct: cts.Token);
+                if (a.Has("abandon"))
+                {
+                    if (a.Opt("retry-after") is { } ra) await receiver.AbandonMessageAsync(m, ParseDuration(ra, "--retry-after"), ct: cts.Token);
+                    else await receiver.AbandonMessageAsync(m, ct: cts.Token);
+                }
                 else if (a.Has("deadletter")) await receiver.DeadLetterMessageAsync(m, "ManualDeadLetter", "Dead-lettered with nexusmq CLI", cts.Token);
                 else await receiver.CompleteMessageAsync(m, cts.Token);
             }
@@ -546,7 +550,8 @@ void PrintSecret(NexusKeySecret r)
 
 static NexusQueueOptions? QueueOptions(Args a)
 {
-    if (!new[] { "session", "max-delivery", "lock", "ttl", "dedup", "max-size", "max-bytes", "overflow", "forward-to", "forward-dlq-to", "max-priority" }.Any(o => a.Has(o) || a.Opt(o) is not null)) return null;
+    if (!new[] { "session", "max-delivery", "lock", "ttl", "dedup", "max-size", "max-bytes", "overflow", "forward-to", "forward-dlq-to", "max-priority",
+            "retry-delay", "retry-backoff", "max-retry-delay", "retry-jitter" }.Any(o => a.Has(o) || a.Opt(o) is not null)) return null;
     var o = new NexusQueueOptions { RequiresSession = a.Has("session") };
     if (a.Opt("max-delivery") is { } md) o.MaxDeliveryCount = int.Parse(md);
     if (a.Opt("lock") is { } l) o.LockDuration = TimeSpan.FromSeconds(double.Parse(l));
@@ -563,9 +568,29 @@ static NexusQueueOptions? QueueOptions(Args a)
             _ => throw new CliException("--overflow is reject, drop-oldest or dead-letter-oldest")
         };
     if (a.Opt("max-priority") is { } mp) o.MaxPriority = int.Parse(mp);
+    if (a.Opt("retry-delay") is { } rd) o.RetryDelay = ParseDuration(rd, "--retry-delay");
+    if (a.Opt("max-retry-delay") is { } mr) o.MaxRetryDelay = ParseDuration(mr, "--max-retry-delay");
+    if (a.Opt("retry-backoff") is { } rb)
+        o.RetryBackoff = rb.ToLowerInvariant() switch
+        {
+            "fixed" => NexusRetryBackoff.Fixed,
+            "exponential" or "exp" => NexusRetryBackoff.Exponential,
+            _ => throw new CliException("--retry-backoff is fixed or exponential")
+        };
+    o.RetryJitter = a.Has("retry-jitter");
     o.ForwardTo = a.Opt("forward-to");
     o.ForwardDeadLetteredMessagesTo = a.Opt("forward-dlq-to");
     return o;
+}
+
+// 500ms, 30s, 5m, 2h, 1d, or plain seconds (2.5)
+static TimeSpan ParseDuration(string s, string option)
+{
+    s = s.Trim().ToLowerInvariant();
+    var (unit, number) = s.EndsWith("ms") ? (0.001, s[..^2]) : s.EndsWith('s') ? (1.0, s[..^1]) : s.EndsWith('m') ? (60.0, s[..^1])
+        : s.EndsWith('h') ? (3600.0, s[..^1]) : s.EndsWith('d') ? (86400.0, s[..^1]) : (1.0, s);
+    return double.TryParse(number, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) && v >= 0
+        ? TimeSpan.FromSeconds(v * unit) : throw new CliException($"{option} is a duration like 500ms, 30s, 5m or 2h");
 }
 
 // 1048576, 512KB, 10MB, 2GB (1024-based)

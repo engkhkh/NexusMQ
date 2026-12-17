@@ -55,6 +55,7 @@ internal sealed class NexusWebSocketHandler
         public string? Reason { get; set; }
         public string? Description { get; set; }
         public Dictionary<string, string>? Properties { get; set; }
+        public long? RetryAfterMs { get; set; }
         public string? RoutingKey { get; set; }
         public List<SendMessageRequest>? Messages { get; set; }
         public bool? Sessions { get; set; }
@@ -447,7 +448,8 @@ internal sealed class NexusWebSocketHandler
             switch (action)
             {
                 case SettleAction.Complete: _broker.Complete(entity, token); break;
-                case SettleAction.Abandon: _broker.Abandon(entity, token, f.Properties); break;
+                case SettleAction.Abandon:
+                    _broker.Abandon(entity, token, f.Properties, f.RetryAfterMs is { } ms ? TimeSpan.FromMilliseconds(ms) : null); break;
                 case SettleAction.DeadLetter: _broker.DeadLetter(entity, token, f.Reason, f.Description, f.Properties); break;
                 case SettleAction.Defer: result = new SettleResponse { SequenceNumber = _broker.Defer(entity, token) }; break;
                 case SettleAction.Renew:

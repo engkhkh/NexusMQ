@@ -69,7 +69,8 @@ public class OrderHandler(MyDbContext db) : INexusMessageHandler<OrderPlaced>   
 {
     public async Task HandleAsync(OrderPlaced order, ProcessMessageEventArgs args)
     {
-        // ... your logic. Return = complete. Throw = retry; after MaxDeliveryCount → dead-letter queue.
+        // ... your logic. Return = complete. Throw = retry (after the queue's RetryDelay, if set);
+        // after MaxDeliveryCount → dead-letter queue.
     }
 }
 ```
@@ -164,6 +165,23 @@ await client.CreateSender("payments").SendMessageAsync(new NexusMessage(json) { 
 await client.Admin.CreateQueueAsync("jobs", new NexusQueueOptions { MaxPriority = 9 });
 await client.CreateSender("jobs").SendMessageAsync(new NexusMessage("rebuild index") { Priority = 1 });
 await client.CreateSender("jobs").SendMessageAsync(new NexusMessage("password reset email") { Priority = 9 });  // delivered first
+
+// Retries with back-off: a failed message waits before it comes back (default: straight back).
+// Exponential: 5 s, 10 s, 20 s, 40 s ... up to MaxRetryDelay. A throwing handler or an expired lock counts as a failure.
+await client.Admin.CreateQueueAsync("webhooks", new NexusQueueOptions
+{
+    RetryDelay = TimeSpan.FromSeconds(5), RetryBackoff = NexusRetryBackoff.Exponential,
+    MaxRetryDelay = TimeSpan.FromMinutes(10), RetryJitter = true, MaxDeliveryCount = 8
+});
+// Or choose the delay yourself, e.g. when a service answers "429, retry after 30 s" (works on any queue; 0 = at once):
+processor.ProcessMessageAsync += async args =>
+{
+    var response = await http.PostAsync(url, content);
+    if ((int)response.StatusCode == 429) { await args.AbandonMessageAsync(TimeSpan.FromSeconds(30)); return; }
+    response.EnsureSuccessStatusCode();
+};
+await receiver.AbandonMessageAsync(msg, TimeSpan.FromMinutes(1));   // the same with a receiver
+// Waiting messages: stats.Retrying, msg.RetryAfterUtc in peek. Not for session queues (it would break the order).
 
 // Delayed delivery, TTL, dead letters
 await sender.ScheduleMessageAsync(msg, DateTimeOffset.UtcNow.AddMinutes(5));

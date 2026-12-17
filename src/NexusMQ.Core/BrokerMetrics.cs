@@ -26,12 +26,14 @@ public sealed class BrokerMetrics : IDisposable
         _deadLettered = _meter.CreateCounter<long>("nexusmq.messages.deadlettered", "{message}", "Messages moved to a dead-letter queue");
         _expired = _meter.CreateCounter<long>("nexusmq.messages.expired", "{message}", "Messages whose time-to-live elapsed");
         _lockExpired = _meter.CreateCounter<long>("nexusmq.locks.expired", "{lock}", "Message locks that expired before settlement");
+        _retryDelayed = _meter.CreateCounter<long>("nexusmq.messages.retry_delayed", "{message}", "Failed messages held back for their retry delay");
         _overflowed = _meter.CreateCounter<long>("nexusmq.messages.overflowed", "{message}", "Sends refused or old messages removed because an entity was full");
 
         if (statsSource is not null)
         {
             _meter.CreateObservableGauge("nexusmq.entity.active", () => Gauge(statsSource, s => s.Active), "{message}", "Messages ready for delivery");
             _meter.CreateObservableGauge("nexusmq.entity.locked", () => Gauge(statsSource, s => s.Locked), "{message}", "Messages locked by receivers");
+            _meter.CreateObservableGauge("nexusmq.entity.retrying", () => Gauge(statsSource, s => s.Retrying), "{message}", "Failed messages waiting for their retry delay");
             _meter.CreateObservableGauge("nexusmq.entity.scheduled", () => Gauge(statsSource, s => s.Scheduled), "{message}", "Scheduled messages");
             _meter.CreateObservableGauge("nexusmq.entity.deadletter", () => Gauge(statsSource, s => s.DeadLetter), "{message}", "Messages in the dead-letter queue");
         }
@@ -63,6 +65,9 @@ public sealed class BrokerMetrics : IDisposable
     internal void Delivered(string entity) => Add(_delivered, "delivered", entity);
     internal void Completed(string entity) => Add(_completed, "completed", entity);
     internal void Abandoned(string entity) => Add(_abandoned, "abandoned", entity);
+    private readonly Counter<long> _retryDelayed;
+    /// <summary>A failed message was held back for a retry delay instead of coming back at once.</summary>
+    internal void RetryDelayed(string entity) => Add(_retryDelayed, "retry_delayed", entity);
     internal void DeadLettered(string entity, string? reason = null)
     {
         var r = ReasonLabel(reason);

@@ -274,7 +274,7 @@ internal sealed class NexusPushSubscription : IMessageSettler
         _conn.SendFrameAsync(new() { ["op"] = "credit", ["id"] = Id, ["count"] = 1 }, ct);
 
     private Task<JsonElement> Settle(NexusReceivedMessage m, string action, CancellationToken ct,
-        string? reason = null, string? description = null, IDictionary<string, string>? props = null)
+        string? reason = null, string? description = null, IDictionary<string, string>? props = null, TimeSpan? retryAfter = null)
     {
         if (m.LockToken is null)
             throw new InvalidOperationException("This message has no lock token (it was received in ReceiveAndDelete mode).");
@@ -286,12 +286,14 @@ internal sealed class NexusPushSubscription : IMessageSettler
             ["action"] = action,
             ["reason"] = reason,
             ["description"] = description,
-            ["properties"] = props
+            ["properties"] = props,
+            ["retryAfterMs"] = retryAfter is { } r ? (long?)Math.Round(r.TotalMilliseconds) : null
         }, ct);
     }
 
     public Task CompleteAsync(NexusReceivedMessage m, CancellationToken ct) => Settle(m, "Complete", ct);
-    public Task AbandonAsync(NexusReceivedMessage m, IDictionary<string, string>? p, CancellationToken ct) => Settle(m, "Abandon", ct, props: p);
+    public Task AbandonAsync(NexusReceivedMessage m, IDictionary<string, string>? p, TimeSpan? retryAfter, CancellationToken ct) =>
+        Settle(m, "Abandon", ct, props: p, retryAfter: retryAfter);
     public Task DeadLetterAsync(NexusReceivedMessage m, string? r, string? d, CancellationToken ct) => Settle(m, "DeadLetter", ct, r, d);
     public Task DeferAsync(NexusReceivedMessage m, CancellationToken ct) => Settle(m, "Defer", ct);
 

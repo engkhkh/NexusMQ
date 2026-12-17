@@ -19,7 +19,8 @@ public sealed class NexusReceiver : IMessageSettler
     internal NexusClient Client => _client;
 
     Task IMessageSettler.CompleteAsync(NexusReceivedMessage m, CancellationToken ct) => CompleteMessageAsync(m, ct);
-    Task IMessageSettler.AbandonAsync(NexusReceivedMessage m, IDictionary<string, string>? p, CancellationToken ct) => AbandonMessageAsync(m, p, ct);
+    Task IMessageSettler.AbandonAsync(NexusReceivedMessage m, IDictionary<string, string>? p, TimeSpan? retryAfter, CancellationToken ct) =>
+        SettleCore(m, "Abandon", null, null, p, ct, retryAfter);
     Task IMessageSettler.DeadLetterAsync(NexusReceivedMessage m, string? r, string? d, CancellationToken ct) => DeadLetterMessageAsync(m, r, d, ct);
     Task IMessageSettler.DeferAsync(NexusReceivedMessage m, CancellationToken ct) => DeferMessageAsync(m, ct);
     Task<DateTimeOffset> IMessageSettler.RenewAsync(NexusReceivedMessage m, CancellationToken ct) => RenewMessageLockAsync(m, ct);
@@ -52,6 +53,14 @@ public sealed class NexusReceiver : IMessageSettler
     public Task AbandonMessageAsync(NexusReceivedMessage message, IDictionary<string, string>? propertiesToModify = null, CancellationToken ct = default) =>
         Settle(message, "Abandon", null, null, propertiesToModify, ct);
 
+    /// <summary>
+    /// Release the lock, but deliver the message again only after <paramref name="retryAfter"/> (instead of the entity's
+    /// RetryDelay), e.g. when a downstream service said "try again in 30 seconds". Up to 7 days; not for session entities.
+    /// Counts towards MaxDeliveryCount like any abandon.
+    /// </summary>
+    public async Task AbandonMessageAsync(NexusReceivedMessage message, TimeSpan retryAfter, IDictionary<string, string>? propertiesToModify = null, CancellationToken ct = default) =>
+        await SettleCore(message, "Abandon", null, null, propertiesToModify, ct, retryAfter).ConfigureAwait(false);
+
     public Task DeadLetterMessageAsync(NexusReceivedMessage message, string? reason = null, string? description = null, CancellationToken ct = default) =>
         Settle(message, "DeadLetter", reason, description, null, ct);
 
@@ -77,7 +86,7 @@ public sealed class NexusReceiver : IMessageSettler
     }
 
     private Task<SettleResponse> SettleCore(NexusReceivedMessage m, string action, string? reason, string? description,
-        IDictionary<string, string>? props, CancellationToken ct)
+        IDictionary<string, string>? props, CancellationToken ct, TimeSpan? retryAfter = null)
     {
         if (m.LockToken is null)
             throw new InvalidOperationException("This message has no lock token (it was received in ReceiveAndDelete mode or peeked).");
@@ -87,7 +96,8 @@ public sealed class NexusReceiver : IMessageSettler
             Action = action,
             Reason = reason,
             Description = description,
-            Properties = props
+            Properties = props,
+            RetryAfterMs = retryAfter is { } r ? (long?)Math.Round(r.TotalMilliseconds) : null
         }, ct);
     }
 }

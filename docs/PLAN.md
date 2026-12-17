@@ -643,6 +643,33 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
 - Tests: every `t('...')` text and every static text and title has an Arabic entry (fails when one is removed), the direction
   switch, the date locale and the single duration helpers.
 
+## Retries with back-off (Phase 33, 1.32)
+- `QueueOptions.RetryDelay` (0 = off, the old behaviour), `RetryBackoff` (`Exponential` default: `RetryDelay × 2^(failures-1)`;
+  or `Fixed`), `MaxRetryDelay` (cap, 10 minutes by default) and `RetryJitter` (up to 20% shorter, so many failed messages do not all
+  come back at the same moment). Queues and subscriptions; validated (delay up to a day, cap up to 7 days, known kind). Refused on
+  session entities: a waiting message would let later messages of its session go first.
+- A failure is an abandon or an expired lock (a crashed consumer). The failed message stays in the entity, counts towards its
+  limits, and waits with `RetryAfterUtc` set; the sweep makes it deliverable when the time has passed. When `MaxDeliveryCount` is
+  reached it is dead-lettered at once, without waiting. A message whose TTL ends while it waits expires on time.
+- `Abandon` with a delay: `receiver.AbandonMessageAsync(m, TimeSpan)` and `args.AbandonMessageAsync(TimeSpan)` in a processor,
+  over HTTP (`retryAfterMs` on settle) and WebSocket. It overrides the entity's delay (0 = at once), works on entities without one
+  (for a "429, retry after 30 s" from a downstream service), up to 7 days; refused on sessions except 0.
+- Stored as an active message with `RetryAfterUtc`, so it survives restarts and leader changes with the same time (the leader
+  writes it; followers keep the leader's value, not their own clock or jitter), and an older server that reads it simply delivers
+  it. Restore of a backup clears it.
+- Stats `Retrying` (not in `Active`); peek shows `RetryAfterUtc`. Metrics `nexusmq_entity_retrying_messages`,
+  `nexusmq_messages_retry_delayed_total` and the OTel counter `nexusmq.messages.retry_delayed`.
+- Client `NexusQueueOptions.RetryDelay`, `RetryBackoff` (`NexusRetryBackoff`), `MaxRetryDelay`, `RetryJitter`,
+  `NexusReceivedMessage.RetryAfterUtc`, `NexusEntityStats.Retrying`. CLI `create queue --retry-delay 5s --retry-backoff
+  exponential|fixed --max-retry-delay 10m --retry-jitter`, `receive --abandon --retry-after 30s`, `stats` column RETRYING, peek
+  `retry in 12s`; durations accept `500ms`, `30s`, `5m`, `2h`, `1d`. Dashboard: `+N↻` next to Active and a **Retrying** tag in the
+  message browser, in both languages.
+- Tests: fixed and exponential delays through real deliveries, the cap and no overflow at 200 failures, jitter range, explicit
+  delays and their limits, expired locks, dead-lettering without waiting, TTL while waiting, restart keeps the time and the limits,
+  delete, purge, backup, metrics and validation (sabotage: no restore, no doubling, no sweep, purge forgetting them); over HTTP and
+  WebSocket (policy from a throwing handler, a handler's own delay, options round-trip, 400 for sessions); a cluster whose new leader
+  keeps the time; CLI regression. 371 tests.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -693,7 +720,9 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   flight and last activity, in the API, CLI, dashboard, metrics and doctor; alert `NexusMQNoConsumers`.
 - **Phase 32 (done)**: queue limits and back-pressure: byte limits, overflow policies (reject, drop oldest, dead-letter oldest),
   fill level in stats, CLI, dashboard, metrics and doctor, two alerts.
-- **Phase 33 (next)**: retries with back-off: an entity-level retry delay (fixed or exponential, with a cap) so an abandoned or
-  failed message waits before it is delivered again instead of coming straight back, `Abandon` with a delay, and processor
-  options for it; visible in peek, stats and the dashboard.
+- **Phase 33 (done)**: retries with back-off: entity retry delay (fixed or exponential, capped, optional jitter), abandon with a
+  delay from receivers and processors, kept through restarts and leader changes; visible in peek, stats, CLI, dashboard and metrics.
+- **Phase 34 (next)**: pausing entities: stop sending, receiving or both on a queue or subscription (like Azure Service Bus
+  `SendDisabled` / `ReceiveDisabled`) from the API, CLI and dashboard, e.g. while a downstream system is repaired; messages keep
+  arriving or wait safely, consumers stay connected, and the doctor and an alert say what is paused.
 - **Later**: a published benchmark on proper hardware.

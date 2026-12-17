@@ -63,6 +63,8 @@ public sealed class MessageEntity
     private int Rank(BrokerMessage m) => !IsDeadLetterQueue && _options.MaxPriority > 0 ? Math.Clamp(m.Priority, 0, _options.MaxPriority) : 0;
     private readonly Dictionary<Guid, LockEntry> _locked = new();
     private readonly SortedDictionary<long, BrokerMessage> _scheduled = new();
+    // Failed messages waiting for their retry delay: stored as Active with RetryAfterUtc set, delivered after Sweep moves them back.
+    private readonly SortedDictionary<long, BrokerMessage> _retrying = new();
     private readonly SortedDictionary<long, BrokerMessage> _deferred = new();
     private readonly Dictionary<string, DateTimeOffset> _seenMessageIds = new(StringComparer.Ordinal);
 
@@ -138,7 +140,8 @@ public sealed class MessageEntity
                 case MessageState.Deferred: _deferred[m.SequenceNumber] = m; break;
                 default:
                     m.State = MessageState.Active;
-                    _active[m.SequenceNumber] = m;
+                    if (m.RetryAfterUtc is not null && !Options.RequiresSession) _retrying[m.SequenceNumber] = m;
+                    else { m.RetryAfterUtc = null; _active[m.SequenceNumber] = m; }
                     break;
             }
         }
@@ -153,7 +156,7 @@ public sealed class MessageEntity
         if (Options.DuplicateDetectionWindow is { } window)
         {
             var now = _time.GetUtcNow();
-            foreach (var m in _active.Values.Concat(_scheduled.Values).Concat(_deferred.Values))
+            foreach (var m in _active.Values.Concat(_retrying.Values).Concat(_scheduled.Values).Concat(_deferred.Values))
                 if (!string.IsNullOrEmpty(m.MessageId) && now - m.EnqueuedTimeUtc < window)
                     _seenMessageIds[m.MessageId] = m.EnqueuedTimeUtc;
         }
@@ -168,7 +171,7 @@ public sealed class MessageEntity
         old.TrySetResult();
     }
 
-    private int CountUnsafe() => _active.Count + _locked.Count + _scheduled.Count + _deferred.Count;
+    private int CountUnsafe() => _active.Count + _retrying.Count + _locked.Count + _scheduled.Count + _deferred.Count;
 
     // Body bytes per stored message, kept in step with the store: every message enters through Persist (or Restore) and
     // leaves through Unpersist, so the total needs no scan.
@@ -637,8 +640,22 @@ public sealed class MessageEntity
     }
 
     /// <summary>Release the lock so the message can be redelivered (RabbitMQ nack + requeue).</summary>
-    public void Abandon(Guid lockToken, Dictionary<string, string>? propertiesToModify = null)
+    /// <param name="lockToken">The lock token the message was received with.</param>
+    /// <param name="propertiesToModify">Application properties to set on the message before it goes back.</param>
+    /// <param name="retryAfter">
+    /// Wait this long before the message may be delivered again (instead of the entity's <see cref="QueueOptions.RetryDelay"/>);
+    /// <see cref="TimeSpan.Zero"/> for at once. Up to 7 days. Not for session entities.
+    /// </param>
+    public void Abandon(Guid lockToken, Dictionary<string, string>? propertiesToModify = null, TimeSpan? retryAfter = null)
     {
+        if (retryAfter is { } r)
+        {
+            if (r < TimeSpan.Zero || r > MaxExplicitRetryDelay)
+                throw new NexusException(NexusErrorCode.BadRequest, "retryAfter must be between 0 and 7 days.");
+            if (Options.RequiresSession && r > TimeSpan.Zero)
+                throw new NexusException(NexusErrorCode.BadRequest,
+                    $"'{Path}' requires sessions: a retry delay would let later messages of the session overtake this one.");
+        }
         var now = _time.GetUtcNow();
         BrokerMessage m;
         lock (_gate)
@@ -648,7 +665,23 @@ public sealed class MessageEntity
                 foreach (var (k, v) in propertiesToModify) m.ApplicationProperties[k] = v;
         }
         _metrics.Abandoned(Path);
-        ReturnOrDeadLetter(m, now);
+        ReturnOrDeadLetter(m, now, retryAfter);
+    }
+
+    public static readonly TimeSpan MaxExplicitRetryDelay = TimeSpan.FromDays(7);
+
+    /// <summary>The entity's retry delay after a message's <paramref name="failures"/>-th failed delivery (zero = at once).</summary>
+    public TimeSpan RetryDelayFor(int failures)
+    {
+        var o = Options;
+        if (o.RetryDelay <= TimeSpan.Zero || o.RequiresSession || IsDeadLetterQueue) return TimeSpan.Zero;
+        var cap = o.MaxRetryDelay > TimeSpan.Zero ? o.MaxRetryDelay : TimeSpan.FromMinutes(10);
+        double ticks = o.RetryDelay.Ticks;
+        if (o.RetryBackoff == RetryBackoffKind.Exponential)
+            ticks *= Math.Pow(2, Math.Clamp(failures - 1, 0, 40));
+        var delay = TimeSpan.FromTicks((long)Math.Min(ticks, Math.Max(cap.Ticks, o.RetryDelay.Ticks)));
+        if (o.RetryJitter) delay -= TimeSpan.FromTicks((long)(delay.Ticks * 0.2 * Random.Shared.NextDouble()));
+        return delay;
     }
 
     public void DeadLetter(Guid lockToken, string? reason, string? description, Dictionary<string, string>? propertiesToModify = null)
@@ -692,8 +725,10 @@ public sealed class MessageEntity
         }
     }
 
-    /// <summary>Put a message back to Active, or dead-letter it when it has exceeded MaxDeliveryCount.</summary>
-    private void ReturnOrDeadLetter(BrokerMessage m, DateTimeOffset now)
+    /// <summary>
+    /// Put a message back to Active (after its retry delay, if any), or dead-letter it when it has exceeded MaxDeliveryCount.
+    /// </summary>
+    private void ReturnOrDeadLetter(BrokerMessage m, DateTimeOffset now, TimeSpan? retryAfter = null)
     {
         if (DeadLetterQueue is not null && m.DeliveryCount >= Options.MaxDeliveryCount)
         {
@@ -703,9 +738,19 @@ public sealed class MessageEntity
             return;
         }
 
+        var delay = retryAfter ?? RetryDelayFor(m.DeliveryCount);
         lock (_gate)
         {
             m.State = MessageState.Active;
+            if (delay > TimeSpan.Zero)
+            {
+                m.RetryAfterUtc = now + delay;
+                _retrying[m.SequenceNumber] = m;
+                Persist(m);
+                _metrics.RetryDelayed(Path);
+                return;
+            }
+            m.RetryAfterUtc = null;
             _active[m.SequenceNumber] = m;
             Persist(m);
             Signal();
@@ -764,6 +809,16 @@ public sealed class MessageEntity
                 Persist(m);
             }
 
+            // Retry delay over: deliverable again. (One that also expired goes on to the expiry check below.)
+            var retryDue = _retrying.Values.Where(m => m.RetryAfterUtc <= now || m.ExpiresAtUtc <= now).ToList();
+            foreach (var m in retryDue)
+            {
+                _retrying.Remove(m.SequenceNumber);
+                m.RetryAfterUtc = null;
+                _active[m.SequenceNumber] = m;
+                Persist(m);
+            }
+
             foreach (var m in _active.Values.Where(m => m.ExpiresAtUtc is { } e && e <= now).ToList())
             {
                 _active.Remove(m.SequenceNumber);
@@ -782,7 +837,7 @@ public sealed class MessageEntity
             if (_store.NeedsCompaction(Path))
                 _store.Compact(Path, SnapshotUnsafe());
 
-            if (due.Count > 0 || expiredSessions.Count > 0) Signal();
+            if (due.Count > 0 || retryDue.Count > 0 || expiredSessions.Count > 0) Signal();
         }
 
         foreach (var m in released) ReturnOrDeadLetter(m, now);
@@ -803,6 +858,7 @@ public sealed class MessageEntity
 
     private List<BrokerMessage> SnapshotUnsafe() =>
         _active.Values
+            .Concat(_retrying.Values)
             .Concat(_locked.Values.Select(l => l.Message))
             .Concat(_scheduled.Values)
             .Concat(_deferred.Values)
@@ -827,8 +883,8 @@ public sealed class MessageEntity
     {
         lock (_gate)
         {
-            if (_active.TryGetValue(sequenceNumber, out var m) || _scheduled.TryGetValue(sequenceNumber, out m)
-                || _deferred.TryGetValue(sequenceNumber, out m)) return m.Clone();
+            if (_active.TryGetValue(sequenceNumber, out var m) || _retrying.TryGetValue(sequenceNumber, out m)
+                || _scheduled.TryGetValue(sequenceNumber, out m) || _deferred.TryGetValue(sequenceNumber, out m)) return m.Clone();
             return _locked.Values.FirstOrDefault(l => l.Message.SequenceNumber == sequenceNumber)?.Message.Clone();
         }
     }
@@ -841,7 +897,8 @@ public sealed class MessageEntity
             if (_locked.Values.Any(l => l.Message.SequenceNumber == sequenceNumber))
                 throw new NexusException(NexusErrorCode.BadRequest,
                     $"Message {sequenceNumber} in '{Path}' is locked by a receiver; wait for it to be settled or for the lock to expire.");
-            if (!_active.Remove(sequenceNumber) && !_scheduled.Remove(sequenceNumber) && !_deferred.Remove(sequenceNumber)) return false;
+            if (!_active.Remove(sequenceNumber) && !_retrying.Remove(sequenceNumber) && !_scheduled.Remove(sequenceNumber)
+                && !_deferred.Remove(sequenceNumber)) return false;
             Unpersist(sequenceNumber);
             return true;
         }
@@ -882,6 +939,7 @@ public sealed class MessageEntity
             {
                 var m = original.Clone();
                 m.SequenceNumber = _nextSequence++;
+                m.RetryAfterUtc = null; // a restored message is deliverable at once
                 m.State = m.State switch
                 {
                     MessageState.Deferred => MessageState.Deferred,
@@ -931,6 +989,7 @@ public sealed class MessageEntity
             var count = CountUnsafe();
             foreach (var m in SnapshotUnsafe()) Unpersist(m.SequenceNumber);
             _active.Clear();
+            _retrying.Clear();
             _locked.Clear();
             _scheduled.Clear();
             _deferred.Clear();
@@ -947,6 +1006,7 @@ public sealed class MessageEntity
                 Path = Path,
                 Kind = Kind,
                 Active = _active.Count,
+                Retrying = _retrying.Count,
                 Locked = _locked.Count,
                 Scheduled = _scheduled.Count,
                 Deferred = _deferred.Count,

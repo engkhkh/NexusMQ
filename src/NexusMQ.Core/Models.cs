@@ -59,6 +59,12 @@ public sealed class BrokerMessage
     public string? DeadLetterErrorDescription { get; set; }
     public string? DeadLetterSource { get; set; }
 
+    /// <summary>
+    /// When a failed message (abandoned, or its lock expired) may be delivered again; null = now. It stays Active in storage,
+    /// so a server that does not know this field (before 1.32) simply delivers it at once.
+    /// </summary>
+    public DateTimeOffset? RetryAfterUtc { get; set; }
+
     /// <summary>Cluster mode: the Raft log index that must be committed before this message may be delivered (0 = none).</summary>
     internal long RequiredCommitIndex { get; set; }
 
@@ -83,7 +89,8 @@ public sealed class BrokerMessage
         State = State,
         DeadLetterReason = DeadLetterReason,
         DeadLetterErrorDescription = DeadLetterErrorDescription,
-        DeadLetterSource = DeadLetterSource
+        DeadLetterSource = DeadLetterSource,
+        RetryAfterUtc = RetryAfterUtc
     };
 }
 
@@ -147,6 +154,27 @@ public sealed class QueueOptions
     /// Within a session messages stay in order; the priority picks which session is handed out next.
     /// </summary>
     public int MaxPriority { get; set; }
+
+    /// <summary>
+    /// How long a failed message (abandoned, or its lock expired) waits before it can be delivered again. Zero (default):
+    /// at once, as before. Not for session entities: a delay would let later messages of the session overtake it.
+    /// </summary>
+    public TimeSpan RetryDelay { get; set; }
+    /// <summary><see cref="RetryBackoffKind.Exponential"/> (default): the delay doubles with each failed delivery, up to <see cref="MaxRetryDelay"/>.</summary>
+    public RetryBackoffKind RetryBackoff { get; set; } = RetryBackoffKind.Exponential;
+    /// <summary>Longest retry delay (default 10 minutes).</summary>
+    public TimeSpan MaxRetryDelay { get; set; } = TimeSpan.FromMinutes(10);
+    /// <summary>Spread retries: each delay is randomly 0–20% shorter, so many messages failing together do not all come back together.</summary>
+    public bool RetryJitter { get; set; }
+}
+
+/// <summary>How the retry delay grows with each failed delivery.</summary>
+public enum RetryBackoffKind
+{
+    /// <summary>Always <see cref="QueueOptions.RetryDelay"/>.</summary>
+    Fixed,
+    /// <summary><see cref="QueueOptions.RetryDelay"/> × 2^(failures − 1), at most <see cref="QueueOptions.MaxRetryDelay"/>.</summary>
+    Exponential
 }
 
 /// <summary>What a full entity does with a new message (RabbitMQ's <c>x-overflow</c>).</summary>
@@ -245,6 +273,8 @@ public sealed class EntityStats
     public int LockedSessions { get; init; }
     public long TotalEnqueued { get; init; }
     public long TotalCompleted { get; init; }
+    /// <summary>Failed messages waiting for their retry delay (not counted in <see cref="Active"/>). Leader / primary only.</summary>
+    public int Retrying { get; init; }
     /// <summary>Bytes of message bodies held (active, locked, scheduled, deferred). Leader / primary only (0 in a follower's copy).</summary>
     public long SizeBytes { get; init; }
     public int MaxSizeInMessages { get; init; }

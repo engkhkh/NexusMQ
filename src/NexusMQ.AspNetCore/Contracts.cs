@@ -66,6 +66,8 @@ public sealed class MessageResponse
     public string? DeadLetterReason { get; init; }
     public string? DeadLetterErrorDescription { get; init; }
     public string? DeadLetterSource { get; init; }
+    /// <summary>Set while a failed message waits for its retry delay (it is not delivered before then).</summary>
+    public DateTimeOffset? RetryAfterUtc { get; init; }
     public Guid? LockToken { get; init; }
     public DateTimeOffset? LockedUntilUtc { get; init; }
 
@@ -90,6 +92,7 @@ public sealed class MessageResponse
         DeadLetterReason = m.DeadLetterReason,
         DeadLetterErrorDescription = m.DeadLetterErrorDescription,
         DeadLetterSource = m.DeadLetterSource,
+        RetryAfterUtc = m.RetryAfterUtc,
         LockToken = lockToken,
         LockedUntilUtc = lockedUntil
     };
@@ -106,6 +109,8 @@ public sealed class SettleRequest
     public string? Reason { get; set; }
     public string? Description { get; set; }
     public Dictionary<string, string>? Properties { get; set; }
+    /// <summary>Abandon: wait this many milliseconds before the message may be delivered again (overrides the entity's RetryDelay; 0 = at once).</summary>
+    public long? RetryAfterMs { get; set; }
 }
 
 public sealed class SettleResponse

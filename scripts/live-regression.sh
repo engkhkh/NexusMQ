@@ -131,6 +131,16 @@ if want cli; then
   cli "${C[@]}" send clistrict one >/dev/null
   check "a full queue refuses with QuotaExceeded" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 send clistrict two 2>&1 | grep -q 'QuotaExceeded'"
   check "a bad overflow value is a usage error" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 create queue clibad --overflow sometimes; test \$? -eq 2"
+  check "create a queue that backs off failed messages" cli "${C[@]}" create queue cliretry --retry-delay 2s --retry-backoff exponential --max-retry-delay 1m --retry-jitter
+  cli "${C[@]}" send cliretry flaky >/dev/null
+  check "abandon with an explicit delay" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 receive cliretry --abandon --retry-after 3s | grep -q '1 message(s) abandoned'"
+  check "stats shows the waiting retry" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 stats --json | python3 -c 'import json,sys; s=[x for x in json.load(sys.stdin) if x[\"path\"]==\"cliretry\"][0]; assert (s[\"active\"], s[\"retrying\"])==(0,1), s'"
+  check "peek shows when it comes back" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 peek cliretry | grep -Eq 'retry in [1-3]s'"
+  check "it is not delivered while it waits" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 receive cliretry --wait 0.5 | grep -q 'no messages'"
+  check "it comes back after the delay" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 receive cliretry --wait 6 | grep -q 'deliveries=2'"
+  check "metrics count the delayed retry" bash -c "curl -s localhost:5700/api/metrics | grep -q 'nexusmq_messages_retry_delayed_total{entity=\"cliretry\"} 1'"
+  check "a bad retry delay is a usage error" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 create queue clibad --retry-delay soon; test \$? -eq 2"
+  check "sessions refuse a retry delay" bash -c "! dotnet '$CLI_DLL' --url http://localhost:5700 create queue clibad --session --retry-delay 1s 2>/dev/null"
   cli "${C[@]}" create queue cliconsumed >/dev/null
   cli "${C[@]}" send cliconsumed waiting >/dev/null
   check "consumers lists a queue waiting with no consumer" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 consumers | grep -A20 'no consumer' | grep -q 'cliconsumed: 1'"

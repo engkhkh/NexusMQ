@@ -402,7 +402,9 @@ public static class NexusBrokerExtensions
             switch (req.Action)
             {
                 case SettleAction.Complete: b.Complete(path, req.LockToken); return new SettleResponse();
-                case SettleAction.Abandon: b.Abandon(path, req.LockToken, req.Properties); return new SettleResponse();
+                case SettleAction.Abandon:
+                    b.Abandon(path, req.LockToken, req.Properties, req.RetryAfterMs is { } ms ? TimeSpan.FromMilliseconds(ms) : null);
+                    return new SettleResponse();
                 case SettleAction.DeadLetter: b.DeadLetter(path, req.LockToken, req.Reason, req.Description, req.Properties); return new SettleResponse();
                 case SettleAction.Defer: return new SettleResponse { SequenceNumber = b.Defer(path, req.LockToken) };
                 case SettleAction.Renew: return new SettleResponse { LockedUntilUtc = b.RenewLock(path, req.LockToken) };

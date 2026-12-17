@@ -132,6 +132,11 @@ group when the command looked are touched, so new failures after a bad fix stay 
 do not want with `deadletters orders delete <group>`. `resubmit orders` (all) and `resend 'orders/$deadletter' <seq>` (one)
 still work.
 
+**Prevent:** if the reason is `MaxDeliveryCountExceeded` and the cause is a downstream system that was briefly down, the
+retries came back too fast to outlast it. Give the queue a back-off (`create queue orders --retry-delay 5s --max-retry-delay 10m`,
+or `RetryDelay` in code): failed messages then wait 5 s, 10 s, 20 s … between attempts, shown as RETRYING in `stats` and `+N↻`
+on the dashboard, instead of using up their deliveries in a second.
+
 ## NexusMQNoConsumers
 
 **Means:** an entity has had messages waiting for 10 minutes and nothing consuming it: no WebSocket subscriber (a processor or

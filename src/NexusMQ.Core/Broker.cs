@@ -98,6 +98,13 @@ public sealed partial class Broker : IDisposable
     private void ValidateForwardingUnsafe(string selfPath, QueueOptions? options)
     {
         if (options is null) return;
+        if (options.RetryDelay < TimeSpan.Zero || options.RetryDelay > TimeSpan.FromDays(1) || options.MaxRetryDelay < TimeSpan.Zero || options.MaxRetryDelay > TimeSpan.FromDays(7))
+            throw new NexusException(NexusErrorCode.BadRequest, "RetryDelay must be 0 to 1 day and MaxRetryDelay 0 to 7 days.");
+        if (!Enum.IsDefined(options.RetryBackoff))
+            throw new NexusException(NexusErrorCode.BadRequest, "RetryBackoff must be Fixed or Exponential.");
+        if (options.RetryDelay > TimeSpan.Zero && options.RequiresSession)
+            throw new NexusException(NexusErrorCode.BadRequest,
+                "RetryDelay cannot be used with RequiresSession: a delayed message would be overtaken by later messages of its session.");
         if (options.MaxSizeInMessages < 0 || options.MaxSizeInBytes < 0)
             throw new NexusException(NexusErrorCode.BadRequest, "MaxSizeInMessages and MaxSizeInBytes must be 0 (unlimited) or more.");
         if (!Enum.IsDefined(options.Overflow))
@@ -475,7 +482,8 @@ public sealed partial class Broker : IDisposable
         GetEntity(path).ReceiveAsync(maxMessages, maxWait, mode, ct);
 
     public void Complete(string path, Guid lockToken) => GetEntity(path).Complete(lockToken);
-    public void Abandon(string path, Guid lockToken, Dictionary<string, string>? props = null) => GetEntity(path).Abandon(lockToken, props);
+    public void Abandon(string path, Guid lockToken, Dictionary<string, string>? props = null, TimeSpan? retryAfter = null) =>
+        GetEntity(path).Abandon(lockToken, props, retryAfter);
     public void DeadLetter(string path, Guid lockToken, string? reason, string? description, Dictionary<string, string>? props = null) =>
         GetEntity(path).DeadLetter(lockToken, reason, description, props);
     public long Defer(string path, Guid lockToken) => GetEntity(path).Defer(lockToken);

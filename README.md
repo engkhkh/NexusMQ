@@ -94,6 +94,11 @@ Set `NEXUSMQ_URL` and `NEXUSMQ_KEY` (or pass `--url` / `--key`). Run `nexusmq he
   refuse new sends (`QuotaExceeded`, the default), or drop / dead-letter the oldest waiting messages (`Overflow`). `nexusmq create
   queue prices --max-bytes 10MB --overflow drop-oldest`; how full each one is in `nexusmq stats`, the dashboard, metrics, alerts
   and the doctor.
+- **Retries with back-off:** `RetryDelay` per queue or subscription, fixed or exponential (5 s, 10 s, 20 s … up to
+  `MaxRetryDelay`, optional jitter), so a failed message waits instead of coming straight back and using up its deliveries while a
+  downstream system is down. A handler can choose its own delay (`args.AbandonMessageAsync(TimeSpan.FromSeconds(30))`).
+  `nexusmq create queue webhooks --retry-delay 5s --max-retry-delay 10m`; waiting messages show as RETRYING in `nexusmq stats`,
+  `+N↻` on the dashboard and in the metrics.
 - **Consumers:** `nexusmq consumers` shows who consumes each queue and subscription (processors over WebSocket, receivers over
   HTTP) with key, app and machine (`NexusClientOptions.ClientName`), prefetch, messages in flight and last activity, and which
   queues have messages waiting with nobody consuming them. Also on the dashboard, in Prometheus (`nexusmq_entity_consumers`), as

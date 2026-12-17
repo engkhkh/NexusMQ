@@ -37,7 +37,10 @@ public sealed class ProcessMessageEventArgs
 
     public Task CompleteMessageAsync() { Settled = true; return _settler.CompleteAsync(Message, CancellationToken); }
     public Task AbandonMessageAsync(IDictionary<string, string>? propertiesToModify = null)
-    { Settled = true; return _settler.AbandonAsync(Message, propertiesToModify, CancellationToken); }
+    { Settled = true; return _settler.AbandonAsync(Message, propertiesToModify, null, CancellationToken); }
+    /// <summary>Give the message back, to be delivered again after <paramref name="retryAfter"/> (overrides the entity's RetryDelay).</summary>
+    public Task AbandonMessageAsync(TimeSpan retryAfter, IDictionary<string, string>? propertiesToModify = null)
+    { Settled = true; return _settler.AbandonAsync(Message, propertiesToModify, retryAfter, CancellationToken); }
     public Task DeadLetterMessageAsync(string? reason = null, string? description = null)
     { Settled = true; return _settler.DeadLetterAsync(Message, reason, description, CancellationToken); }
     public Task DeferMessageAsync() { Settled = true; return _settler.DeferAsync(Message, CancellationToken); }
@@ -214,7 +217,7 @@ public sealed class NexusProcessor : IAsyncDisposable
             await RaiseError(ex).ConfigureAwait(false);
             if (_options.AutoCompleteMessages && !args.Settled && message.LockToken is not null)
             {
-                try { await settler.AbandonAsync(message, null, CancellationToken.None).ConfigureAwait(false); }
+                try { await settler.AbandonAsync(message, null, null, CancellationToken.None).ConfigureAwait(false); }
                 catch (Exception abandonError) { await RaiseError(abandonError).ConfigureAwait(false); }
             }
         }

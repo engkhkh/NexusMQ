@@ -38,7 +38,7 @@ public sealed class ProcessSessionMessageEventArgs
     internal bool Settled { get; private set; }
 
     public Task CompleteMessageAsync() { Settled = true; return _settler.CompleteAsync(Message, CancellationToken); }
-    public Task AbandonMessageAsync() { Settled = true; return _settler.AbandonAsync(Message, null, CancellationToken); }
+    public Task AbandonMessageAsync() { Settled = true; return _settler.AbandonAsync(Message, null, null, CancellationToken); }
     public Task DeadLetterMessageAsync(string? reason = null, string? description = null)
     { Settled = true; return _settler.DeadLetterAsync(Message, reason, description, CancellationToken); }
     public Task DeferMessageAsync() { Settled = true; return _settler.DeferAsync(Message, CancellationToken); }
@@ -189,7 +189,7 @@ public sealed class NexusSessionProcessor : IAsyncDisposable
     private sealed class SessionReceiverSettler(NexusSessionReceiver s) : IMessageSettler
     {
         public Task CompleteAsync(NexusReceivedMessage m, CancellationToken ct) => s.CompleteMessageAsync(m, ct);
-        public Task AbandonAsync(NexusReceivedMessage m, IDictionary<string, string>? p, CancellationToken ct) => s.AbandonMessageAsync(m, p, ct);
+        public Task AbandonAsync(NexusReceivedMessage m, IDictionary<string, string>? p, TimeSpan? retryAfter, CancellationToken ct) => s.AbandonMessageAsync(m, p, ct);
         public Task DeadLetterAsync(NexusReceivedMessage m, string? r, string? d, CancellationToken ct) => s.DeadLetterMessageAsync(m, r, d, ct);
         public Task DeferAsync(NexusReceivedMessage m, CancellationToken ct) => s.DeferMessageAsync(m, ct);
         public Task<DateTimeOffset> RenewAsync(NexusReceivedMessage m, CancellationToken ct) => s.RenewMessageLockAsync(m, ct);
@@ -216,7 +216,7 @@ public sealed class NexusSessionProcessor : IAsyncDisposable
             await RaiseError(ex).ConfigureAwait(false);
             if (_options.AutoCompleteMessages && !args.Settled && message.LockToken is not null)
             {
-                try { await settler.AbandonAsync(message, null, CancellationToken.None).ConfigureAwait(false); }
+                try { await settler.AbandonAsync(message, null, null, CancellationToken.None).ConfigureAwait(false); }
                 catch (Exception abandonError) { await RaiseError(abandonError).ConfigureAwait(false); }
             }
         }

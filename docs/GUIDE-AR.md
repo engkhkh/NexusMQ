@@ -90,7 +90,7 @@ nexusmq demo
 |---|---|---|
 | **المسار** | Path | اسم الطابور أو الاشتراك |
 | **النوع** | Kind | **طابور** (queue) أو **اشتراك** (subscription) في موضوع |
-| **تنتظر** | Active | رسائل تنتظر من يستلمها. في `shipping` يكبر هذا الرقم لأن المعالجة بطيئة (تراكم). |
+| **تنتظر** | Active | رسائل تنتظر من يستلمها. في `shipping` يكبر هذا الرقم لأن المعالجة بطيئة (تراكم). إذا ظهر بجانبه `+3↻` فهذه 3 رسائل فشلت وتنتظر موعد إعادة المحاولة (Retrying). |
 | **مقفلة** | Locked | رسائل استلمها مستهلك ويعالجها الآن |
 | **مجدولة** | Scheduled | رسائل مجدولة لوقت لاحق |
 | **مؤجلة** | Deferred | رسائل أجّلها المستهلك ليعالجها لاحقاً برقمها |
@@ -208,6 +208,8 @@ nexusmq demo
 | `nexusmq stats` | كل الطوابير وأعداد رسائلها ونسبة امتلائها |
 | `nexusmq create queue test` | إنشاء طابور اسمه test |
 | `nexusmq create queue test --max-size 1000 --overflow drop-oldest` | طابور بحد أقصى 1000 رسالة يحذف الأقدم عند الامتلاء |
+| `nexusmq create queue webhooks --retry-delay 5s --max-retry-delay 10m` | طابور يؤخّر إعادة الرسالة الفاشلة: 5 ثوانٍ ثم 10 ثم 20 … حتى 10 دقائق (Retry with back-off) |
+| `nexusmq receive test --abandon --retry-after 30s` | استلام رسالة وإرجاعها لتُعاد بعد 30 ثانية |
 | `nexusmq send test "مرحبا من سطر الأوامر"` | إرسال رسالة |
 | `nexusmq peek test` | تصفح الرسائل بدون سحبها |
 | `nexusmq receive test` | استلام رسالة وإنهاؤها (تُحذف من الطابور) |

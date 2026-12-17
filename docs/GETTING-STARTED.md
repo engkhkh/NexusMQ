@@ -96,7 +96,7 @@ app.Run();
 
 public record OrderPlaced(string OrderId, string Customer, decimal Total);
 
-// Return normally = done (the message is completed). Throw = it is retried; after MaxDeliveryCount it is dead-lettered.
+// Return normally = done (the message is completed). Throw = it is retried (after the queue's RetryDelay, if you set one); after MaxDeliveryCount it is dead-lettered.
 public class OrderHandler(ILogger<OrderHandler> log) : INexusMessageHandler<OrderPlaced>
 {
     public Task HandleAsync(OrderPlaced order, ProcessMessageEventArgs args)

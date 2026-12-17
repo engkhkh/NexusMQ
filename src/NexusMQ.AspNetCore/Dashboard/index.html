@@ -214,6 +214,8 @@ const AR = {
   'Leader': 'قائد', 'Follower': 'تابع', 'Voter': 'مصوّت', 'Learner': 'متعلّم', 'Candidate': 'مرشّح', 'Standby': 'احتياطي', 'Primary': 'أساسي',
   'Raft cluster': 'عنقود Raft', 'Primary + standby': 'أساسي + احتياطي', 'this server': 'هذا الخادم', 'catching up…': 'يلحق بالبيانات…',
   'failing': 'فاشل', 'left to another server': 'متروك لخادم آخر', 'overdue': 'متأخر',
+  'Retrying': 'إعادة محاولة', '{0} failed message(s) waiting to retry': '{0} رسالة فاشلة تنتظر إعادة المحاولة',
+  'delivered again at {0}': 'تُسلَّم من جديد في {0}',
   'session': 'جلسة', 'receive and delete': 'استلام مع حذف', 'priority': 'الأولوية', 'locked by a receiver': 'مقفلة لدى مستلم',
   // messages and states of the page
   'Click "peek" or "DLQ" on an entity.': 'اضغط "استعراض" أو "الميتة (DLQ)" في صف أحد الكيانات.',
@@ -394,7 +396,7 @@ async function refresh() {
     const consCell = s => { if (stale || !cons) return dash; const n = consOf(s);
       return n === null ? '–' : n === 0 && s.active > 0 ? `<span class="dl" title="${t('Messages wait and nobody consumes them')}">0</span>` : String(n); };
     $('stats').innerHTML = stats.map(s => `<tr><td class="path"><bdi>${s.path.split('/').map(esc).join('/<wbr>')}</bdi></td><td><span class="tag">${t(s.kind)}</span></td>
-      <td class="num">${s.active}</td><td class="num">${stale ? dash : s.locked}</td><td class="num">${s.scheduled}</td><td class="num">${s.deferred}</td>
+      <td class="num">${s.active}${s.retrying ? ` <span class="muted" title="${t('{0} failed message(s) waiting to retry', s.retrying)}">+${s.retrying}↻</span>` : ''}</td><td class="num">${stale ? dash : s.locked}</td><td class="num">${s.scheduled}</td><td class="num">${s.deferred}</td>
       <td class="num ${s.deadLetter ? 'dl' : ''}">${s.deadLetter}</td><td class="num">${stale ? dash : s.lockedSessions}</td><td class="num">${consCell(s)}</td><td class="num">${stale ? dash : fullCell(s)}</td><td class="num">${stale ? dash : rate(s, 'in')}</td><td class="num">${stale ? dash : rate(s, 'out')}</td><td class="num">${stale ? dash : s.totalEnqueued}</td>
       <td class="actions"><button class="ghost" data-path="${esc(s.path)}" onclick="peek(this.dataset.path)">${t('peek')}</button> <button class="ghost" data-path="${esc(s.path)}/$deadletter" onclick="peek(this.dataset.path)">${t('DLQ')}</button>
       ${stale ? '' : `<button class="ghost" data-path="${esc(s.path)}" onclick="resubmit(this.dataset.path)">${t('resubmit DLQ')}</button> <button class="ghost" data-path="${esc(s.path)}" onclick="purge(this.dataset.path)">${t('purge')}</button>`}</td></tr>`).join('')
@@ -428,7 +430,7 @@ async function peek(path) {
     $('peekPath').textContent = path; $('peekReload').style.display = ''; $('msgDetail').style.display = 'none';
     const isDlq = path.endsWith('/$deadletter');
     $('msgs').innerHTML = currentMsgs.map((m, i) => `<tr>
-      <td>${m.sequenceNumber}</td><td>${m.subject ? `<bdi>${esc(m.subject)}</bdi>` : ''}</td><td><span class="tag">${t(m.state)}</span>${m.priority ? ` <span class="tag" title="${t('priority')}">p${m.priority}</span>` : ''}</td><td class="num">${m.deliveryCount}</td>
+      <td>${m.sequenceNumber}</td><td>${m.subject ? `<bdi>${esc(m.subject)}</bdi>` : ''}</td><td>${m.retryAfterUtc ? `<span class="tag" title="${esc(t('delivered again at {0}', dateTime(m.retryAfterUtc)))}">${t('Retrying')}</span>` : `<span class="tag">${t(m.state)}</span>`}${m.priority ? ` <span class="tag" title="${t('priority')}">p${m.priority}</span>` : ''}</td><td class="num">${m.deliveryCount}</td>
       <td class="${m.deadLetterReason ? 'dl' : ''}">${m.deadLetterReason ? ltr(m.deadLetterReason) : ''}</td>
       <td dir="ltr" style="max-width:260px;overflow:hidden;text-overflow:ellipsis">${esc(decode(m.bodyBase64).slice(0, 80))}</td>
       <td class="actions"><button class="ghost" onclick="showMsg(${i})">${t('view')}</button>${serving ? `

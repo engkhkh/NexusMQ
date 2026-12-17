@@ -16,6 +16,7 @@ public static class PrometheusExporter
         ("deadlettered", "nexusmq_messages_deadlettered_total", "Messages moved to a dead-letter queue."),
         ("expired", "nexusmq_messages_expired_total", "Messages whose time-to-live elapsed."),
         ("lock_expired", "nexusmq_locks_expired_total", "Message locks that expired before settlement."),
+        ("retry_delayed", "nexusmq_messages_retry_delayed_total", "Failed messages held back for their retry delay."),
     ];
 
     private static readonly (string Name, string Help, Func<EntityStats, long> Pick)[] Gauges =
@@ -23,6 +24,7 @@ public static class PrometheusExporter
         ("nexusmq_entity_active_messages", "Messages ready for delivery.", s => s.Active),
         ("nexusmq_entity_locked_messages", "Messages locked by receivers.", s => s.Locked),
         ("nexusmq_entity_scheduled_messages", "Scheduled messages.", s => s.Scheduled),
+        ("nexusmq_entity_retrying_messages", "Failed messages waiting for their retry delay.", s => s.Retrying),
         ("nexusmq_entity_deferred_messages", "Deferred messages.", s => s.Deferred),
         ("nexusmq_entity_deadletter_messages", "Messages in the dead-letter queue.", s => s.DeadLetter),
         ("nexusmq_entity_locked_sessions", "Sessions locked by receivers.", s => s.LockedSessions),

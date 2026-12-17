@@ -9,7 +9,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Switches =
-        ["json", "session", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "firing", "strict", "merge", "no-keys", "dry-run", "move", "copy", "none"];
+        ["json", "session", "retry-jitter", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "firing", "strict", "merge", "no-keys", "dry-run", "move", "copy", "none"];
 
     private readonly List<string> _positional = [];
     private readonly List<(string Name, string? Value)> _options = [];
@@ -166,7 +166,7 @@ internal static class Out
                 {
                     m.SequenceNumber, m.MessageId, m.Subject, m.CorrelationId, m.SessionId, m.ContentType,
                     Properties = m.ApplicationProperties, m.DeliveryCount, m.Priority, m.EnqueuedTimeUtc, m.State,
-                    m.DeadLetterReason, m.DeadLetterErrorDescription, Body = m.BodyAsString
+                    m.DeadLetterReason, m.DeadLetterErrorDescription, m.RetryAfterUtc, Body = m.BodyAsString
                 }, new JsonSerializerOptions(options) { WriteIndented = false }));
                 continue;
             }
@@ -175,6 +175,7 @@ internal static class Out
             if (m.SessionId is not null) meta.Add($"session={m.SessionId}");
             if (m.DeliveryCount > 0) meta.Add($"deliveries={m.DeliveryCount}");
             if (m.Priority > 0) meta.Add($"priority={m.Priority}");
+            if (m.RetryAfterUtc is { } retry) meta.Add($"retry in {Math.Max(0, (retry - DateTimeOffset.UtcNow).TotalSeconds):0}s");
             if (m.State is NexusMessageState.Scheduled or NexusMessageState.Deferred) meta.Add(m.State.ToString().ToLowerInvariant());
             if (m.DeadLetterReason is not null) meta.Add($"dlq={m.DeadLetterReason}");
             foreach (var (k, v) in m.ApplicationProperties) meta.Add($"{k}={v}");
@@ -205,7 +206,7 @@ internal static class Help
                        [--delay seconds] [--ttl seconds] [--message-id id] [--routing-key key] [--priority n]
                        (entity = queue, topic, or exchanges/<name>; the body can also be piped in)
           nexusmq peek <entity> [--max 20] [--from seq]                  browse without locking
-          nexusmq receive <entity> [--max 1] [--wait 5] [--abandon | --deadletter]   lock, print, complete
+          nexusmq receive <entity> [--max 1] [--wait 5] [--abandon [--retry-after 30s] | --deadletter]   lock, print, complete
           nexusmq listen <entity> [--abandon | --delete]                 stream until Ctrl+C
           nexusmq purge <entity>              nexusmq resubmit <entity>  (move all dead letters back)
           nexusmq consumers [entity]          who consumes what (push and recent pulls), and what waits unconsumed
@@ -222,6 +223,7 @@ internal static class Help
           nexusmq create queue <name> [--session] [--max-delivery n] [--lock s] [--ttl s] [--dedup s]
                                       [--max-size n] [--max-bytes 10MB] [--overflow reject|drop-oldest|dead-letter-oldest]
                                       [--forward-to x] [--forward-dlq-to x] [--max-priority n]
+                                      [--retry-delay 5s] [--retry-backoff exponential|fixed] [--max-retry-delay 10m] [--retry-jitter]
           nexusmq create topic <name> [--dedup seconds]
           nexusmq create subscription <topic> <name> [--sql "region = 'eu'"] [--action "SET p = 'x'"] [--subject "order.#"]
           nexusmq create exchange <name> <direct | fanout | topic | headers>

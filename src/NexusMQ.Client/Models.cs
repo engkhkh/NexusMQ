@@ -73,6 +73,8 @@ public sealed class NexusReceivedMessage
     public string? DeadLetterReason { get; init; }
     public string? DeadLetterErrorDescription { get; init; }
     public string? DeadLetterSource { get; init; }
+    /// <summary>Peek: set while a failed message waits for its retry delay (it is not delivered before then).</summary>
+    public DateTimeOffset? RetryAfterUtc { get; init; }
     public Guid? LockToken { get; init; }
     public DateTimeOffset? LockedUntilUtc { get; set; }
 
@@ -125,6 +127,27 @@ public sealed class NexusQueueOptions
     /// delivered first, FIFO within a priority, priorities above this count as this. Keep it small (10 or fewer).
     /// </summary>
     public int MaxPriority { get; set; }
+
+    /// <summary>
+    /// Wait this long before a failed message (abandoned, a handler that threw, or a lock that expired) is delivered again.
+    /// Zero (default): at once. Not with <see cref="RequiresSession"/>.
+    /// </summary>
+    public TimeSpan RetryDelay { get; set; }
+    /// <summary>Exponential (default): the delay doubles after each failed delivery, up to <see cref="MaxRetryDelay"/>. Fixed: always <see cref="RetryDelay"/>.</summary>
+    public NexusRetryBackoff RetryBackoff { get; set; } = NexusRetryBackoff.Exponential;
+    /// <summary>Longest retry delay (default 10 minutes).</summary>
+    public TimeSpan MaxRetryDelay { get; set; } = TimeSpan.FromMinutes(10);
+    /// <summary>Make each delay randomly up to 20% shorter, so messages that failed together do not all return together.</summary>
+    public bool RetryJitter { get; set; }
+}
+
+/// <summary>How the retry delay grows with each failed delivery.</summary>
+public enum NexusRetryBackoff
+{
+    /// <summary>Always the same delay.</summary>
+    Fixed,
+    /// <summary>RetryDelay × 2^(failures − 1), at most MaxRetryDelay: 1 s, 2 s, 4 s, 8 s…</summary>
+    Exponential
 }
 
 /// <summary>Correlation filter; every non-null field must match. SubjectPattern supports '*' and '#'.</summary>
@@ -158,6 +181,8 @@ public sealed class NexusEntityStats
     public int Active { get; init; }
     public int Locked { get; init; }
     public int Scheduled { get; init; }
+    /// <summary>Failed messages waiting for their retry delay (not in Active). 0 in a follower's copy and before 1.32.</summary>
+    public int Retrying { get; init; }
     public int Deferred { get; init; }
     public int DeadLetter { get; init; }
     public int LockedSessions { get; init; }
@@ -195,7 +220,7 @@ public enum NexusTransport
 internal interface IMessageSettler
 {
     Task CompleteAsync(NexusReceivedMessage m, CancellationToken ct);
-    Task AbandonAsync(NexusReceivedMessage m, IDictionary<string, string>? properties, CancellationToken ct);
+    Task AbandonAsync(NexusReceivedMessage m, IDictionary<string, string>? properties, TimeSpan? retryAfter, CancellationToken ct);
     Task DeadLetterAsync(NexusReceivedMessage m, string? reason, string? description, CancellationToken ct);
     Task DeferAsync(NexusReceivedMessage m, CancellationToken ct);
     Task<DateTimeOffset> RenewAsync(NexusReceivedMessage m, CancellationToken ct);
