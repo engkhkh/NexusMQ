@@ -612,6 +612,44 @@ public sealed class ClusterTests : IDisposable
     }
 
     [Fact]
+    public async Task A_pause_holds_across_a_leader_change_and_followers_report_it()
+    {
+        using var client = new NexusClient(AllUrls, "master");
+        await client.Admin.CreateQueueAsync("held");
+        await client.Admin.PauseAsync("held", NexusPause.Receives, "cluster maintenance");
+        await client.CreateSender("held").SendMessageAsync(new NexusMessage("h"));
+
+        var leader = await LeaderId();
+        var follower = _ports.Keys.First(id => id != leader);
+        await using (var f = new NexusClient(Url(follower), "master", new NexusClientOptions { StaleReads = true, FailoverWaitTime = TimeSpan.Zero }))
+        {
+            NexusEntityStats? copy = null;
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline && copy?.Status != NexusEntityStatus.ReceiveDisabled)
+            {
+                copy = (await f.Admin.GetStatsAsync()).SingleOrDefault(x => x.Path == "held");
+                await Task.Delay(100);
+            }
+            Assert.Equal((NexusEntityStatus.ReceiveDisabled, "cluster maintenance"), (copy!.Status, copy.StatusReason));
+        }
+
+        Kill(leader);
+        await LeaderId();
+        var receiver = client.CreateReceiver("held");
+        IReadOnlyList<NexusReceivedMessage>? none = null;
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (none is null && DateTime.UtcNow < until)
+        {
+            try { none = await receiver.ReceiveMessagesAsync(1, TimeSpan.FromMilliseconds(300)); }
+            catch (NexusClientException) { await Task.Delay(200); }
+        }
+        Assert.Empty(none!);                                   // the new leader keeps it paused
+        Assert.Equal(NexusEntityStatus.ReceiveDisabled, (await client.Admin.GetStatsAsync()).Single(x => x.Path == "held").Status);
+        await client.Admin.ResumeAsync("held");
+        Assert.Equal("h", Assert.Single(await receiver.ReceiveMessagesAsync(1, TimeSpan.FromSeconds(5))).BodyAsString);
+    }
+
+    [Fact]
     public async Task Restarted_node_catches_up()
     {
         var leader = await LeaderId();

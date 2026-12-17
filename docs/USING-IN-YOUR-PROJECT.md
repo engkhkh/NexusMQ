@@ -183,6 +183,13 @@ processor.ProcessMessageAsync += async args =>
 await receiver.AbandonMessageAsync(msg, TimeSpan.FromMinutes(1));   // the same with a receiver
 // Waiting messages: stats.Retrying, msg.RetryAfterUtc in peek. Not for session queues (it would break the order).
 
+// Pause a queue while something it depends on is repaired: messages keep arriving and wait, consumers stay connected and
+// continue when it is resumed. Re-declaring the queue at start-up does not resume it. Needs Manage; shown in stats and the doctor.
+await client.Admin.PauseAsync("orders", NexusPause.Receives, "payment provider outage");
+await client.Admin.ResumeAsync("orders");
+await client.Admin.PauseAsync("orders", NexusPause.Sends);      // refuse new messages (NexusClientException "EntityDisabled", 409)
+// Subscriptions pause receives only. CLI: nexusmq pause orders --receive --reason "...", nexusmq resume orders.
+
 // Delayed delivery, TTL, dead letters
 await sender.ScheduleMessageAsync(msg, DateTimeOffset.UtcNow.AddMinutes(5));
 msg.TimeToLive = TimeSpan.FromHours(1);

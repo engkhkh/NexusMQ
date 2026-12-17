@@ -21,6 +21,7 @@ Commands below use `nexusmq --url <all servers> --key <key>`, shortened to `nexu
 | NexusMQNoConsumers | warning (doctor: info) | [No consumers](#nexusmqnoconsumers) |
 | NexusMQEntityNearlyFull | warning (doctor: warning, error when full) | [Nearly full](#nexusmqentitynearlyfull) |
 | NexusMQEntityOverflowing | warning | [Overflowing](#nexusmqentityoverflowing) |
+| NexusMQEntityPaused | warning (doctor: info, warning after an hour) | [Paused](#nexusmqentitypaused) |
 | NexusMQBackupTooOld | warning | [Backups too old](#nexusmqbackuptooold) |
 | doctor only | | [Open broker](#open-broker), [Plain HTTP](#plain-http), [Clocks](#clocks), [Mixed versions](#mixed-versions), [Even number of voters](#even-number-of-voters), [Server not checked](#server-not-checked), [Key rejected](#key-rejected), [Standby](#standby) |
 
@@ -186,6 +187,26 @@ ones: `nexusmq … deadletters <entity>`.
 **Fix:** as for [Nearly full](#nexusmqentitynearlyfull). After the backlog is gone, send dead-lettered ones back with
 `nexusmq … deadletters <entity> resend <group>`. Dropped messages are gone: if that is not acceptable, use `RejectNew` or
 `DeadLetterOldest`.
+
+## NexusMQEntityPaused
+
+**Means:** someone paused a queue or subscription (`nexusmq pause`, the dashboard's **pause** button or `PauseAsync`) more than
+an hour ago and it is still paused. Pausing is deliberate, typically while a system the consumers depend on is repaired, but
+it is easy to forget to resume:
+- **Receives paused:** messages are accepted and kept (they count towards the entity's limits), nothing is delivered. Consumers
+  stay connected and idle. Messages already handed out can still be completed. Time-to-live keeps running: messages that
+  expire while paused go to the dead-letter queue as usual.
+- **Sends paused:** new messages are refused with `EntityDisabled` (HTTP 409), and so is a topic or exchange route or a
+  forward into it. Consumers keep emptying it. Subscriptions cannot pause sends (it would fail every send to their topic).
+
+**Check:** `nexusmq … stats` (column PAUSED) or the dashboard (a **paused** tag with the reason and since when) shows what is
+paused, why (the `--reason` given) and how many messages wait. The audit log shows who did it: `nexusmq … audit` (action
+`POST /api/pause/{**path}`).
+
+**Fix:** when the reason is dealt with, `nexusmq … resume <entity>` (or the dashboard's **resume**). Consumers that are connected
+get the waiting messages at once; nothing needs restarting. Resume only one side with `--send` or `--receive`. If the backlog
+is large, watch the FULL column and the consumers while it drains. Apps that declare their queues at start-up do not resume
+them: only `resume` does.
 
 ## NexusMQBackupTooOld
 

@@ -231,17 +231,35 @@ public static class NexusDoctor
 
         Backups(f, up, DateTimeOffset.UtcNow);
 
+        // The leader's or primary's numbers; a follower's copy otherwise
+        var stats = up.OrderBy(s => s.RaftRole == "Leader" || s.Role == "Primary" && s.Cluster is null ? 0 : 1).Select(s => s.Stats).FirstOrDefault(x => x is not null);
+        var paused = stats?.Where(e => e.Status != NexusEntityStatus.Active).ToList() ?? [];
+
+        // Paused entities: on purpose, but easy to forget
+        foreach (var e in paused)
+        {
+            var since = e.StatusChangedUtc is { } t ? DateTimeOffset.UtcNow - t : TimeSpan.Zero;
+            var what = e.Status switch
+            {
+                NexusEntityStatus.SendDisabled => "sends (new messages are refused)",
+                NexusEntityStatus.ReceiveDisabled => $"receives ({e.Active + e.Retrying} message(s) waiting, none delivered)",
+                _ => $"sends and receives ({e.Active + e.Retrying} message(s) waiting)"
+            };
+            f.Add(new(since >= PausedLong ? DoctorSeverity.Warning : DoctorSeverity.Info, "paused",
+                $"{e.Path} has been paused for {what} for {Age(since)}{(string.IsNullOrEmpty(e.StatusReason) ? "" : $": {e.StatusReason}")}",
+                $"When the reason is dealt with: nexusmq resume {e.Path}", Rb("nexusmqentitypaused")));
+        }
+
         // Messages waiting with nobody to take them (only the server clients use knows its consumers)
         if (up.Select(s => s.Consumers).FirstOrDefault(c => c is not null) is { } cons)
         {
             var window = Age(TimeSpan.FromSeconds(cons.WindowSeconds));
-            foreach (var e in cons.Unconsumed)
+            foreach (var e in cons.Unconsumed.Where(u => !paused.Any(p => p.ReceivePaused && p.Path.Equals(u.Entity, StringComparison.OrdinalIgnoreCase))))
                 f.Add(new(DoctorSeverity.Info, "consumers", $"{e.Entity} has {e.Active} message(s) waiting and no consumer (none connected or receiving in the last {window})",
                     $"Start the app that processes {e.Entity}, or check its log and key (nexusmq consumers {e.Entity}).", Rb("nexusmqnoconsumers")));
         }
 
-        // Dead letters (the leader's or primary's numbers; a follower's copy otherwise)
-        var stats = up.OrderBy(s => s.RaftRole == "Leader" || s.Role == "Primary" && s.Cluster is null ? 0 : 1).Select(s => s.Stats).FirstOrDefault(x => x is not null);
+        // Dead letters
         foreach (var e in stats?.Where(e => e.DeadLetter > 0) ?? [])
             f.Add(new(DoctorSeverity.Info, "dead letters", $"{e.Path}/$deadletter holds {e.DeadLetter} message(s)",
                 $"Look at them (nexusmq peek '{e.Path}/$deadletter'), fix the cause, then nexusmq resubmit {e.Path}.", Rb("nexusmqdeadletters")));
@@ -264,6 +282,9 @@ public static class NexusDoctor
 
         return Done(f, servers, mode);
     }
+
+    /// <summary>Paused this long, the doctor warns instead of informing (as the NexusMQEntityPaused alert does).</summary>
+    public static readonly TimeSpan PausedLong = TimeSpan.FromHours(1);
 
     /// <summary>From this fill ratio on, the doctor warns (as the NexusMQEntityNearlyFull alert does).</summary>
     public const double NearlyFull = 0.8;

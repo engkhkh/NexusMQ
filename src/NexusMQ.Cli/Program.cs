@@ -36,9 +36,9 @@ try
         {
             var stats = await admin.GetStatsAsync(cts.Token);
             if (json) { Out.Json(stats, jsonOut); break; }
-            Out.Table(["ENTITY", "KIND", "ACTIVE", "RETRYING", "LOCKED", "SCHEDULED", "DEFERRED", "DLQ", "SESSIONS", "ENQUEUED", "COMPLETED", "SIZE", "FULL"],
+            Out.Table(["ENTITY", "KIND", "ACTIVE", "RETRYING", "LOCKED", "SCHEDULED", "DEFERRED", "DLQ", "SESSIONS", "ENQUEUED", "COMPLETED", "SIZE", "FULL", "PAUSED"],
                 stats.Select(s => new[] { s.Path, s.Kind, $"{s.Active}", $"{s.Retrying}", $"{s.Locked}", $"{s.Scheduled}", $"{s.Deferred}", $"{s.DeadLetter}", $"{s.LockedSessions}", $"{s.TotalEnqueued}", $"{s.TotalCompleted}",
-                    Out.Bytes(s.SizeBytes), s.MaxSizeInMessages > 0 || s.MaxSizeInBytes > 0 ? Math.Round(s.FillRatio * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%" + (s.Overflow == "RejectNew" ? "" : $" ({Out.OverflowShort(s.Overflow)})") : "-" }));
+                    Out.Bytes(s.SizeBytes), s.MaxSizeInMessages > 0 || s.MaxSizeInBytes > 0 ? Math.Round(s.FillRatio * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%" + (s.Overflow == "RejectNew" ? "" : $" ({Out.OverflowShort(s.Overflow)})") : "-", PausedText(s) }));
             if (a.Has("stale"))
                 Console.WriteLine("(--stale: a follower or standby answers from its own copy; LOCKED, SESSIONS, ENQUEUED and COMPLETED are known only to the leader and show 0)");
             break;
@@ -455,6 +455,21 @@ try
             break;
         }
 
+        case "pause":
+        case "resume":
+        {
+            var entity = a.Required("entity");
+            var what = a.Has("send") && !a.Has("receive") ? NexusPause.Sends : a.Has("receive") && !a.Has("send") ? NexusPause.Receives : NexusPause.All;
+            var s = cmd == "pause"
+                ? await admin.PauseAsync(entity, what, a.Opt("reason"), cts.Token)
+                : await admin.ResumeAsync(entity, what, cts.Token);
+            if (json) { Out.Json(s, jsonOut); break; }
+            Console.WriteLine(s.Status == NexusEntityStatus.Active
+                ? $"{s.Path} is active: sends and receives work."
+                : $"{s.Path} is paused: {PausedText(s)}{(s.StatusReason is { } r ? $" ({r})" : "")}. {s.Active + s.Retrying} message(s) waiting.");
+            break;
+        }
+
         case "resubmit":
             Console.WriteLine($"resubmitted {await admin.ResubmitDeadLettersAsync(a.Required("entity"), cts.Token)} dead letter(s)");
             break;
@@ -582,6 +597,14 @@ static NexusQueueOptions? QueueOptions(Args a)
     o.ForwardDeadLetteredMessagesTo = a.Opt("forward-dlq-to");
     return o;
 }
+
+static string PausedText(NexusEntityStats s) => s.Status switch
+{
+    NexusEntityStatus.SendDisabled => "sends",
+    NexusEntityStatus.ReceiveDisabled => "receives",
+    NexusEntityStatus.Disabled => "sends+receives",
+    _ => ""
+};
 
 // 500ms, 30s, 5m, 2h, 1d, or plain seconds (2.5)
 static TimeSpan ParseDuration(string s, string option)

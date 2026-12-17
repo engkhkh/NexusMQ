@@ -324,12 +324,20 @@ public static class NexusBrokerExtensions
             NexusErrorCode.Unauthorized => StatusCodes.Status401Unauthorized,
             NexusErrorCode.Forbidden => StatusCodes.Status403Forbidden,
             NexusErrorCode.EntityNotFound or NexusErrorCode.MessageNotFound => StatusCodes.Status404NotFound,
-            NexusErrorCode.EntityAlreadyExists or NexusErrorCode.SessionCannotBeLocked => StatusCodes.Status409Conflict,
+            NexusErrorCode.EntityAlreadyExists or NexusErrorCode.SessionCannotBeLocked or NexusErrorCode.EntityDisabled => StatusCodes.Status409Conflict,
             NexusErrorCode.MessageLockLost or NexusErrorCode.SessionLockLost => StatusCodes.Status410Gone,
             NexusErrorCode.QuotaExceeded or NexusErrorCode.RateLimited => StatusCodes.Status429TooManyRequests,
             NexusErrorCode.Standby or NexusErrorCode.NotCommitted => StatusCodes.Status503ServiceUnavailable,
             _ => StatusCodes.Status500InternalServerError
         });
+
+    private static (bool Send, bool Receive) PauseWhat(string? what, bool isSubscription) => what?.ToLowerInvariant() switch
+    {
+        null or "" or "all" => (!isSubscription, true),
+        "send" or "sends" => (true, false),
+        "receive" or "receives" => (false, true),
+        _ => throw new NexusException(NexusErrorCode.BadRequest, $"Unknown what='{what}'. Use send, receive or all.")
+    };
 
     private static ReceiveMode ParseMode(string? mode)
     {
@@ -438,6 +446,19 @@ public static class NexusBrokerExtensions
             b.CancelScheduled(queue, sequenceNumber) ? Results.NoContent() : Results.NotFound());
 
         api.MapPost("/resubmit/{**path}", (Broker b, string path) => new { resubmitted = b.ResubmitDeadLetters(path) });
+
+        // Pause / resume a queue or subscription: ?what=send|receive|all (default all; a subscription pauses receives),
+        // ?reason= shown wherever the pause is. Paused sends are refused (409 EntityDisabled); paused receives wait.
+        api.MapPost("/pause/{**path}", (Broker b, string path, string? what, string? reason) =>
+        {
+            var (send, receive) = PauseWhat(what, isSubscription: path.Contains("/subscriptions/", StringComparison.OrdinalIgnoreCase));
+            return b.Pause(path, send, receive, reason);
+        });
+        api.MapPost("/resume/{**path}", (Broker b, string path, string? what) =>
+        {
+            var (send, receive) = PauseWhat(what, isSubscription: false);
+            return b.Resume(path, send, receive);
+        });
 
         // Who consumes what (push subscriptions and recent HTTP receivers), with each entity's waiting messages.
         api.MapGet("/consumers", (Broker b, NexusConsumerRegistry c) => c.Report(b));

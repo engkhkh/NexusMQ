@@ -109,6 +109,8 @@ public sealed partial class Broker : IDisposable
             throw new NexusException(NexusErrorCode.BadRequest, "MaxSizeInMessages and MaxSizeInBytes must be 0 (unlimited) or more.");
         if (!Enum.IsDefined(options.Overflow))
             throw new NexusException(NexusErrorCode.BadRequest, "Overflow must be RejectNew, DropOldest or DeadLetterOldest.");
+        if (!Enum.IsDefined(options.Status))
+            throw new NexusException(NexusErrorCode.BadRequest, "Status must be Active, SendDisabled, ReceiveDisabled or Disabled.");
         if (options.MaxPriority is < 0 or > 255)
             throw new NexusException(NexusErrorCode.BadRequest, "MaxPriority must be between 0 (off) and 255; 10 or fewer is usually enough.");
         foreach (var target in new[] { options.ForwardTo, options.ForwardDeadLetteredMessagesTo })
@@ -122,6 +124,80 @@ public sealed partial class Broker : IDisposable
     }
 
     public static string SubscriptionPath(string topic, string subscription) => $"{topic}/subscriptions/{subscription}";
+
+    private const string SubscriptionSendPauseMessage =
+        "Subscriptions can only be paused for receives: refusing a topic's copies would fail sends to the whole topic. " +
+        "Pause receives here (messages keep arriving and wait), or stop the producers.";
+
+    /// <summary>A re-declared entity keeps its pause status: only <see cref="Pause"/> and <see cref="Resume"/> change it.</summary>
+    private static QueueOptions KeepStatus(QueueOptions incoming, QueueOptions current)
+    {
+        var o = incoming.Copy();
+        (o.Status, o.StatusChangedUtc, o.StatusReason) = (current.Status, current.StatusChangedUtc, current.StatusReason);
+        return o;
+    }
+
+    // ================================================================ pause / resume
+
+    /// <summary>
+    /// Pause a queue or subscription for sends, receives or both (adds to what is already paused). Sends to it are then refused
+    /// with <see cref="NexusErrorCode.EntityDisabled"/>; receives deliver nothing and wait, so consumers stay connected and get
+    /// the messages when it is resumed. Messages already locked can still be settled. Subscriptions pause receives only.
+    /// </summary>
+    public EntityStats Pause(string path, bool send, bool receive, string? reason = null)
+    {
+        if (!send && !receive) throw new NexusException(NexusErrorCode.BadRequest, "Say what to pause: sends, receives or both.");
+        if (reason is { Length: > 200 }) throw new NexusException(NexusErrorCode.BadRequest, "The reason can be at most 200 characters.");
+        return ChangeStatus(path, (o, isSubscription) =>
+        {
+            if (send && isSubscription) throw new NexusException(NexusErrorCode.BadRequest, SubscriptionSendPauseMessage);
+            var s = send || o.SendPaused;
+            var r = receive || o.ReceivePaused;
+            return (s, r) switch { (true, true) => EntityStatus.Disabled, (true, false) => EntityStatus.SendDisabled, _ => EntityStatus.ReceiveDisabled };
+        }, reason);
+    }
+
+    /// <summary>Resume sends, receives or both (default both); waiting receivers get the messages at once.</summary>
+    public EntityStats Resume(string path, bool send = true, bool receive = true) =>
+        ChangeStatus(path, (o, _) =>
+        {
+            var s = o.SendPaused && !send;
+            var r = o.ReceivePaused && !receive;
+            return (s, r) switch
+            {
+                (true, true) => EntityStatus.Disabled, (true, false) => EntityStatus.SendDisabled,
+                (false, true) => EntityStatus.ReceiveDisabled, _ => EntityStatus.Active
+            };
+        }, reason: null);
+
+    private EntityStats ChangeStatus(string path, Func<QueueOptions, bool, EntityStatus> next, string? reason)
+    {
+        var trimmed = path.Trim('/');
+        if (trimmed.EndsWith(DeadLetterSuffix, StringComparison.OrdinalIgnoreCase))
+            throw new NexusException(NexusErrorCode.BadRequest, "Dead-letter queues cannot be paused; pause the entity they belong to.");
+        lock (_topologyGate)
+        {
+            var parts = trimmed.Split('/');
+            MessageEntity entity;
+            SubscriptionDefinition? definition = null;
+            if (parts.Length == 1 && _queues.TryGetValue(parts[0], out var q)) entity = q;
+            else if (parts.Length == 3 && parts[1].Equals("subscriptions", StringComparison.OrdinalIgnoreCase)
+                     && _topics.TryGetValue(parts[0], out var t) && t.Subscriptions.TryGetValue(parts[2], out var s))
+                (entity, definition) = (s.Entity, s.Definition);
+            else
+                throw new NexusException(NexusErrorCode.EntityNotFound, $"Queue or subscription '{trimmed}' not found.");
+
+            var o = entity.Options.Copy();
+            var status = next(o, definition is not null);
+            if (status != o.Status) o.StatusChangedUtc = _time.GetUtcNow();
+            o.Status = status;
+            o.StatusReason = status == EntityStatus.Active ? null : reason ?? o.StatusReason;
+            entity.Options = o;
+            if (definition is not null) definition.Options = o;
+            SaveTopologyUnsafe();
+            return entity.GetStats();
+        }
+    }
 
     private void SaveTopologyUnsafe() => _store.SaveTopology(GetTopologyUnsafe());
 
@@ -155,7 +231,7 @@ public sealed partial class Broker : IDisposable
             ValidateForwardingUnsafe(name, options);
             if (_queues.TryGetValue(name, out var existing))
             {
-                if (options is not null) existing.Options = options; // idempotent declare / update
+                if (options is not null) existing.Options = KeepStatus(options, existing.Options); // idempotent declare / update
             }
             else
             {
@@ -223,11 +299,13 @@ public sealed partial class Broker : IDisposable
             if (!_topics.TryGetValue(topic, out var t))
                 throw new NexusException(NexusErrorCode.EntityNotFound, $"Topic '{topic}' not found.");
             ValidateForwardingUnsafe(SubscriptionPath(topic, name), options);
+            if (options?.SendPaused == true)
+                throw new NexusException(NexusErrorCode.BadRequest, SubscriptionSendPauseMessage);
             if (options?.ForwardTo is { } fwd && fwd.Equals(topic, StringComparison.OrdinalIgnoreCase))
                 throw new NexusException(NexusErrorCode.BadRequest, "A subscription cannot forward to its own topic.");
             if (t.Subscriptions.TryGetValue(name, out var existing))
             {
-                if (options is not null) existing.Entity.Options = existing.Definition.Options = options;
+                if (options is not null) existing.Entity.Options = existing.Definition.Options = KeepStatus(options, existing.Definition.Options);
                 if (rules is not null) existing.Definition.Rules = rules.Count == 0 ? [SubscriptionRule.MatchAll] : rules;
             }
             else

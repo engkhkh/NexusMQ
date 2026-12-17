@@ -103,8 +103,8 @@ public sealed class ReadModelStore(IMessageStore inner) : IMessageStore
     {
         var index = EnsureIndex();
         var topology = inner.LoadTopology() ?? new TopologySnapshot();
-        var entities = topology.Queues.Select(q => (Path: q.Name, Kind: "queue"))
-            .Concat(topology.Topics.SelectMany(t => t.Subscriptions.Select(s => (Path: Broker.SubscriptionPath(t.Name, s.Name), Kind: "subscription"))));
+        var entities = topology.Queues.Select(q => (Path: q.Name, Kind: "queue", q.Options))
+            .Concat(topology.Topics.SelectMany(t => t.Subscriptions.Select(s => (Path: Broker.SubscriptionPath(t.Name, s.Name), Kind: "subscription", s.Options))));
         return entities.Select(e =>
         {
             int Count(MessageState state) => index.TryGetValue(e.Path, out var m) ? m.Values.Count(s => s == state) : 0;
@@ -115,7 +115,10 @@ public sealed class ReadModelStore(IMessageStore inner) : IMessageStore
                 Active = Count(MessageState.Active) + Count(MessageState.Locked),
                 Scheduled = Count(MessageState.Scheduled),
                 Deferred = Count(MessageState.Deferred),
-                DeadLetter = index.TryGetValue(e.Path + "/$deadletter", out var dl) ? dl.Count : 0
+                DeadLetter = index.TryGetValue(e.Path + "/$deadletter", out var dl) ? dl.Count : 0,
+                Status = e.Options.Status,
+                StatusChangedUtc = e.Options.StatusChangedUtc,
+                StatusReason = e.Options.StatusReason
             };
         }).OrderBy(s => s.Path, StringComparer.Ordinal).ToList();
     }

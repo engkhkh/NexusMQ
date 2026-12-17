@@ -28,6 +28,12 @@ public static class PrometheusExporter
         ("nexusmq_entity_deferred_messages", "Deferred messages.", s => s.Deferred),
         ("nexusmq_entity_deadletter_messages", "Messages in the dead-letter queue.", s => s.DeadLetter),
         ("nexusmq_entity_locked_sessions", "Sessions locked by receivers.", s => s.LockedSessions),
+        ("nexusmq_entity_send_paused", "1 when the entity is paused for sends (new messages refused).",
+            s => s.Status is EntityStatus.SendDisabled or EntityStatus.Disabled ? 1 : 0),
+        ("nexusmq_entity_receive_paused", "1 when the entity is paused for receives (nothing delivered).",
+            s => s.Status is EntityStatus.ReceiveDisabled or EntityStatus.Disabled ? 1 : 0),
+        ("nexusmq_entity_paused_since_timestamp_seconds", "When the entity was paused (Unix time); 0 when it is not paused.",
+            s => s.Status != EntityStatus.Active && s.StatusChangedUtc is { } t ? t.ToUnixTimeSeconds() : 0),
     ];
 
     public static string Render(Broker broker, NexusConsumerRegistry? consumers = null)

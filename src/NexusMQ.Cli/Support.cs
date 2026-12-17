@@ -9,7 +9,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Switches =
-        ["json", "session", "retry-jitter", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "firing", "strict", "merge", "no-keys", "dry-run", "move", "copy", "none"];
+        ["json", "session", "retry-jitter", "send", "receive", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "firing", "strict", "merge", "no-keys", "dry-run", "move", "copy", "none"];
 
     private readonly List<string> _positional = [];
     private readonly List<(string Name, string? Value)> _options = [];
@@ -209,6 +209,9 @@ internal static class Help
           nexusmq receive <entity> [--max 1] [--wait 5] [--abandon [--retry-after 30s] | --deadletter]   lock, print, complete
           nexusmq listen <entity> [--abandon | --delete]                 stream until Ctrl+C
           nexusmq purge <entity>              nexusmq resubmit <entity>  (move all dead letters back)
+          nexusmq pause <entity> [--send | --receive] [--reason "text"]   stop sends, deliveries or both (default both;
+                                              a subscription pauses deliveries); consumers stay connected
+          nexusmq resume <entity> [--send | --receive]                    undo it (default everything)
           nexusmq consumers [entity]          who consumes what (push and recent pulls), and what waits unconsumed
           nexusmq deadletters <entity>        dead letters grouped by reason and error
           nexusmq deadletters <entity> resend|delete <group id> [--dry-run] [--all]

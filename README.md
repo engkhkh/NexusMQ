@@ -99,6 +99,10 @@ Set `NEXUSMQ_URL` and `NEXUSMQ_KEY` (or pass `--url` / `--key`). Run `nexusmq he
   downstream system is down. A handler can choose its own delay (`args.AbandonMessageAsync(TimeSpan.FromSeconds(30))`).
   `nexusmq create queue webhooks --retry-delay 5s --max-retry-delay 10m`; waiting messages show as RETRYING in `nexusmq stats`,
   `+N↻` on the dashboard and in the metrics.
+- **Pausing:** stop deliveries, sends or both on a queue (deliveries on a subscription) while something downstream is repaired:
+  `nexusmq pause orders --receive --reason "payment outage"`, then `nexusmq resume orders`. Messages keep arriving and wait,
+  consumers stay connected and continue at once; an app re-declaring the queue does not resume it. Also in the dashboard
+  (**pause** / **resume**), `PauseAsync` / `ResumeAsync`, the stats, the doctor and an alert if it is still paused after an hour.
 - **Consumers:** `nexusmq consumers` shows who consumes each queue and subscription (processors over WebSocket, receivers over
   HTTP) with key, app and machine (`NexusClientOptions.ClientName`), prefetch, messages in flight and last activity, and which
   queues have messages waiting with nobody consuming them. Also on the dashboard, in Prometheus (`nexusmq_entity_consumers`), as

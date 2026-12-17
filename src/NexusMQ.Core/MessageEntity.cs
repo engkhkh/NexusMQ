@@ -94,8 +94,10 @@ public sealed class MessageEntity
             lock (_gate)
             {
                 var reorder = _options is not null && _options.MaxPriority != value.MaxPriority;
+                var resumed = _options is not null && _options.ReceivePaused && !value.ReceivePaused;
                 _options = value;
                 if (reorder) _active.Reorder();
+                if (resumed) Signal(); // waiting receivers and push subscriptions get the messages now
             }
         }
     }
@@ -291,6 +293,9 @@ public sealed class MessageEntity
     /// <summary>Enqueue an already-built message (used for fan-out copies and dead-lettering).</summary>
     internal long? EnqueueMessage(BrokerMessage m, DateTimeOffset now)
     {
+        if (!IsDeadLetterQueue && Options.SendPaused)
+            throw new NexusException(NexusErrorCode.EntityDisabled,
+                $"'{Path}' is paused for sends{(string.IsNullOrEmpty(Options.StatusReason) ? "" : $" ({Options.StatusReason})")}. Resume it to send again.");
         if (Options.RequiresSession && !IsDeadLetterQueue && string.IsNullOrEmpty(m.SessionId))
             throw new NexusException(NexusErrorCode.BadRequest, $"Entity '{Path}' requires sessions: set SessionId on every message.");
 
@@ -393,6 +398,8 @@ public sealed class MessageEntity
 
         lock (_gate)
         {
+            // Paused for receives: hand out nothing; the waiter is woken by Resume (the Options setter signals).
+            if (Options.ReceivePaused && !IsDeadLetterQueue) return (result, _signal.Task);
             // Committed-only delivery: stop at the first message whose write is not yet confirmed by the cluster.
             // Later messages were written later, so this keeps order and never delivers anything that could still be lost.
             var committed = _committedIndex?.Invoke() ?? long.MaxValue;
@@ -516,6 +523,7 @@ public sealed class MessageEntity
             }
             else
             {
+                if (Options.ReceivePaused) return (null, _signal.Task);
                 sessionId = _active.Values.Select(m => m.SessionId!).FirstOrDefault(id => id is not null && Free(id));
                 if (sessionId is null) return (null, _signal.Task);
             }
@@ -1018,7 +1026,10 @@ public sealed class MessageEntity
                 MaxSizeInMessages = Options.MaxSizeInMessages,
                 MaxSizeInBytes = Options.MaxSizeInBytes,
                 Overflow = Options.Overflow.ToString(),
-                FillRatio = FillRatioUnsafe()
+                FillRatio = FillRatioUnsafe(),
+                Status = IsDeadLetterQueue ? EntityStatus.Active : Options.Status,
+                StatusChangedUtc = IsDeadLetterQueue ? null : Options.StatusChangedUtc,
+                StatusReason = IsDeadLetterQueue ? null : Options.StatusReason
             };
         }
     }

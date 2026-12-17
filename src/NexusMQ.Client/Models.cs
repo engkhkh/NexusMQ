@@ -93,6 +93,20 @@ public sealed class NexusReceivedMessage
 }
 
 /// <summary>What a full queue or subscription does with a new message (RabbitMQ's <c>x-overflow</c>).</summary>
+/// <summary>Whether a queue or subscription accepts and delivers messages (like Azure Service Bus entity status).</summary>
+public enum NexusEntityStatus { Active, SendDisabled, ReceiveDisabled, Disabled }
+
+/// <summary>What to pause or resume.</summary>
+public enum NexusPause
+{
+    /// <summary>Sends and receives (for a subscription: receives, the only thing it can pause).</summary>
+    All,
+    /// <summary>Refuse new messages; consumers keep receiving what is there. Queues only.</summary>
+    Sends,
+    /// <summary>Keep accepting messages but deliver nothing until resumed; consumers stay connected.</summary>
+    Receives
+}
+
 public enum NexusOverflowPolicy
 {
     /// <summary>Refuse the send: <see cref="NexusClientException"/> with code "QuotaExceeded" (HTTP 429). Nothing stored is lost.</summary>
@@ -195,6 +209,16 @@ public sealed class NexusEntityStats
     public string Overflow { get; init; } = "RejectNew";
     /// <summary>How full it is against its limits (0–1; the larger of messages and bytes); 0 without limits.</summary>
     public double FillRatio { get; init; }
+    /// <summary>Whether the entity is paused for sends, receives or both (<see cref="NexusAdminClient.PauseAsync"/>).</summary>
+    public NexusEntityStatus Status { get; init; }
+    /// <summary>When <see cref="Status"/> last changed.</summary>
+    public DateTimeOffset? StatusChangedUtc { get; init; }
+    /// <summary>Why it was paused, as given by whoever paused it.</summary>
+    public string? StatusReason { get; init; }
+    /// <summary>Sends are refused (NexusClientException code "EntityDisabled").</summary>
+    public bool SendPaused => Status is NexusEntityStatus.SendDisabled or NexusEntityStatus.Disabled;
+    /// <summary>Nothing is delivered; consumers stay connected and get the messages on resume.</summary>
+    public bool ReceivePaused => Status is NexusEntityStatus.ReceiveDisabled or NexusEntityStatus.Disabled;
 
     public override string ToString() =>
         $"{Path,-40} active={Active} locked={Locked} scheduled={Scheduled} deferred={Deferred} dlq={DeadLetter}";

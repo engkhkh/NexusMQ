@@ -206,6 +206,13 @@ tests:
         values: '0x30'
       - series: 'nexusmq_entity_consumers{instance="n1",entity="empty",kind="queue",via="push"}'
         values: '0x30'
+      # Paused for receives on purpose: messages wait and nobody consumes, but that is not "no consumers".
+      - series: 'nexusmq_entity_active_messages{instance="n1",entity="held",kind="queue"}'
+        values: '4x30'
+      - series: 'nexusmq_entity_consumers{instance="n1",entity="held",kind="queue",via="push"}'
+        values: '0x30'
+      - series: 'nexusmq_entity_receive_paused{instance="n1",entity="held",kind="queue"}'
+        values: '1x30'
     alert_rule_test:
       - eval_time: 5m
         alertname: NexusMQNoConsumers
@@ -263,3 +270,25 @@ tests:
       - eval_time: 25m
         alertname: NexusMQEntityOverflowing
         exp_alerts: []
+
+  # Paused: an hour after the pause it fires; before that, and for entities not paused (0) or a follower's copy, it does not.
+  - interval: 1m
+    input_series:
+      - series: 'nexusmq_entity_paused_since_timestamp_seconds{instance="n1",entity="billing",kind="queue"}'
+        values: '60x150'
+      - series: 'nexusmq_entity_paused_since_timestamp_seconds{instance="n1",entity="orders",kind="queue"}'
+        values: '0x150'
+      - series: 'nexusmq_entity_paused_since_timestamp_seconds{instance="n2",entity="copyonly",kind="queue",copy="true"}'
+        values: '60x150'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: NexusMQEntityPaused
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: NexusMQEntityPaused
+        exp_alerts:
+          - exp_labels: { severity: warning, entity: billing }
+            exp_annotations:
+              summary: "billing has been paused for over an hour"
+              description: "Sends or receives of billing are paused (nexusmq stats shows what and why). Resume it when the reason is dealt with: nexusmq resume billing."
+              runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqentitypaused"

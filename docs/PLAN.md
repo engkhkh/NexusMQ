@@ -670,6 +670,36 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   WebSocket (policy from a throwing handler, a handler's own delay, options round-trip, 400 for sessions); a cluster whose new leader
   keeps the time; CLI regression. 371 tests.
 
+## Pausing entities (Phase 34, 1.33)
+- `EntityStatus` (`Active`, `SendDisabled`, `ReceiveDisabled`, `Disabled`, as in Azure Service Bus) with `StatusChangedUtc` and a
+  free-text `StatusReason` (up to 200 characters), kept in the entity's options, so it is saved with the topology, replicated in
+  a cluster, kept by a new leader and by backups.
+- `Broker.Pause(path, send, receive, reason)` adds to what is paused; `Resume(path, send, receive)` takes away. Only these change
+  it: declaring an existing entity again (as apps do at start-up) keeps its status, found while designing it: an app restarting
+  during an incident would otherwise resume the queue someone paused.
+- **Receives paused:** messages are accepted and kept, nothing is handed out (pull, push, next session). Receivers wait as usual
+  and consumers stay connected; resuming signals the entity, so waiting receivers and push subscriptions get the messages at
+  once. Messages already locked can be completed, abandoned, renewed; TTL, retries and dead-lettering keep working, and the
+  dead-letter queue stays readable.
+- **Sends paused:** new messages are refused with `EntityDisabled` (HTTP 409), and so are topic, exchange and forwarding routes
+  into it (like a full `RejectNew` entity). Consumers keep draining it. Subscriptions pause receives only: refusing a topic's
+  copy would fail every send to the topic.
+- HTTP `POST /api/pause/{**path}?what=send|receive|all&reason=` and `POST /api/resume/{**path}?what=` (Manage on the entity,
+  audited); dead-letter queues and unknown entities are refused. Stats `Status`, `StatusChangedUtc`, `StatusReason` (also on a
+  follower's copy). Metrics `nexusmq_entity_send_paused`, `nexusmq_entity_receive_paused`,
+  `nexusmq_entity_paused_since_timestamp_seconds`. Alert `NexusMQEntityPaused` (still paused after an hour) with promtool tests;
+  `NexusMQNoConsumers` no longer fires for an entity whose receives are paused. Runbook section.
+- Doctor: a finding per paused entity (info, warning after an hour) with what, how long, the reason and the resume command; no
+  "no consumer" finding for it. Client `PauseAsync`, `ResumeAsync` (`NexusPause`), `NexusEntityStats.Status`, `SendPaused`,
+  `ReceivePaused`. CLI `pause <entity> [--send | --receive] [--reason]`, `resume`, stats column PAUSED. Dashboard: a ⏸ tag with
+  what is paused, since when and why, and **pause** / **resume** buttons, in both languages.
+- Mixed versions: a server before 1.33 ignores the status, so while one leads, a paused entity delivers and accepts as usual.
+- Tests: receives held and resumed (a waiting receiver gets the message within a second), abandon while paused, sends refused
+  directly, through an exchange and a forward, dead letters and expiry while paused, pauses adding up, subscriptions and their
+  topic, re-declaring, sessions, restart and a follower's copy, metrics (sabotage: no receive gate, a re-declare resuming, no
+  signal on resume, no send check, the copy without status); over HTTP and WebSocket (rights, 409, audit, a processor idling and
+  continuing, consumers and the doctor); a cluster whose new leader keeps the pause; CLI regression. 387 tests.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -722,7 +752,9 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   fill level in stats, CLI, dashboard, metrics and doctor, two alerts.
 - **Phase 33 (done)**: retries with back-off: entity retry delay (fixed or exponential, capped, optional jitter), abandon with a
   delay from receivers and processors, kept through restarts and leader changes; visible in peek, stats, CLI, dashboard and metrics.
-- **Phase 34 (next)**: pausing entities: stop sending, receiving or both on a queue or subscription (like Azure Service Bus
-  `SendDisabled` / `ReceiveDisabled`) from the API, CLI and dashboard, e.g. while a downstream system is repaired; messages keep
-  arriving or wait safely, consumers stay connected, and the doctor and an alert say what is paused.
+- **Phase 34 (done)**: pausing entities: sends, receives or both on a queue (receives on a subscription), with a reason, from the
+  API, CLI and dashboard; consumers stay connected; kept by re-declares, restarts and leader changes; doctor, metrics and an alert.
+- **Phase 35 (next)**: finding messages: peek with a filter in the subscriptions' SQL language (`customerId = 'C-17' AND
+  sys.DeliveryCount > 2`) over an entity and its dead-letter queue, in the API, CLI and dashboard, so one customer's order or
+  every message of a failed batch can be found without paging through them.
 - **Later**: a published benchmark on proper hardware.

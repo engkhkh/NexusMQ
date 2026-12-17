@@ -223,6 +223,8 @@ nexusmq --key change-me doctor
 | Urgent messages before the rest | a queue with `MaxPriority = 9` and `Priority` on each message (higher first, FIFO within a priority) |
 | No duplicates when a send is retried | `DuplicateDetectionWindow` on the queue; messages keep their `MessageId` across retries |
 | Several messages processed at the same time | `MaxConcurrentCalls` (and `PrefetchCount`) on the handler options |
+| Failed messages retried later, not at once | `RetryDelay` on the queue (5 s, 10 s, 20 s …), or `args.AbandonMessageAsync(TimeSpan)` |
+| Hold deliveries while something is repaired | `nexusmq pause orders --receive`, then `nexusmq resume orders` (or the dashboard's **pause**) |
 
 More examples (sessions, filters, exchanges, an embedded broker inside your own app, settings): `docs/USING-IN-YOUR-PROJECT.md`.
 

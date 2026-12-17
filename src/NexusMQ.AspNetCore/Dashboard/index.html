@@ -46,6 +46,7 @@
   #toast { position:fixed; bottom:16px; inset-inline-end:16px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 14px; display:none; }
   .tag:empty { display:none; }
   .tag { font-size:11px; padding:1px 6px; border-radius:10px; background:#24324f; color:#9fc1ff; }
+  .tag.paused { background:#4a3a12; color:var(--warn); margin-inline-start:4px; }
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-inline-end:6px; vertical-align:middle; }
   .banner { background:#2a2414; border:1px solid #5a4a1c; border-radius:8px; padding:8px 12px; margin-bottom:10px; }
   .banner a, header a { color:var(--accent); }
@@ -239,7 +240,11 @@ const AR = {
   'Subscription created': 'تم إنشاء الاشتراك', 'Exchange created': 'تم إنشاء الموزّع', 'Bound': 'تم الربط', 'Deleted': 'تم الحذف',
   'Purged {0}': 'حُذفت {0} رسالة', 'Resubmitted {0}': 'أُعيدت {0} رسالة', 'Resent to {0} destination(s)': 'أُعيد إرسالها إلى {0} وجهة',
   'Key created': 'تم إنشاء المفتاح', 'Key deleted': 'تم حذف المفتاح',
-  'Purge all messages in {0}?': 'حذف كل الرسائل في {0}؟', 'Delete message #{0} from {1}?': 'حذف الرسالة رقم {0} من {1}؟',
+  'Purge all messages in {0}?': 'حذف كل الرسائل في {0}؟',
+  'paused: sends': 'موقوف: الإرسال', 'paused: receives': 'موقوف: الاستلام', 'paused: sends and receives': 'موقوف: الإرسال والاستلام',
+  'since {0}': 'منذ {0}', 'pause': 'إيقاف مؤقت', 'resume': 'استئناف', '{0} is paused': 'تم إيقاف {0} مؤقتاً', '{0} is running again': 'عاد {0} للعمل',
+  'Pause {0}? Sends are refused and nothing is delivered until you resume it (a subscription keeps receiving copies). Reason (optional):':
+    'إيقاف {0} مؤقتاً؟ يُرفض الإرسال ولا يُسلَّم شيء حتى تستأنفه (الاشتراك يستمر في استقبال النسخ). السبب (اختياري):', 'Delete message #{0} from {1}?': 'حذف الرسالة رقم {0} من {1}؟',
   'Resubmit #{0} to (empty = where it failed):': 'إعادة الرسالة رقم {0} إلى (فارغ = حيث فشلت):',
   'Send a copy of #{0} to (empty = same entity):': 'إرسال نسخة من الرسالة رقم {0} إلى (فارغ = نفس الكيان):',
   'Send {0} message(s) back to {1}': 'إعادة {0} رسالة إلى {1}', 'where they failed': 'حيث فشلت', 'Delete {0} message(s) for good': 'حذف {0} رسالة نهائياً',
@@ -359,6 +364,29 @@ function computeRates(stats) {
 }
 function rate(s, k) { const r = rates[s.path]; return r ? (r[k] >= 10 ? Math.round(r[k]) : r[k].toFixed(1)) : '–'; }
 function bytes(b) { return b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : b < 1073741824 ? `${(b / 1048576).toFixed(1)} MB` : `${(b / 1073741824).toFixed(2)} GB`; }
+// Paused entities (nexusmq pause): a tag with what is paused, since when and why.
+function pausedTag(s) {
+  if (!s.status || s.status === 'Active') return '';
+  const what = s.status === 'SendDisabled' ? t('paused: sends') : s.status === 'ReceiveDisabled' ? t('paused: receives') : t('paused: sends and receives');
+  const title = [s.statusChangedUtc ? t('since {0}', dateTime(s.statusChangedUtc)) : null, s.statusReason].filter(x => x).join(' · ');
+  return ` <span class="tag paused" title="${esc(title)}">⏸ ${what}</span>`;
+}
+function pauseButton(s) {
+  const paused = s.status && s.status !== 'Active';
+  return `<button class="ghost" data-path="${esc(s.path)}" onclick="${paused ? 'resumeEntity' : 'pauseEntity'}(this.dataset.path)">${paused ? t('resume') : t('pause')}</button>`;
+}
+async function pauseEntity(path) {
+  const reason = prompt(t('Pause {0}? Sends are refused and nothing is delivered until you resume it (a subscription keeps receiving copies). Reason (optional):', path), '');
+  if (reason === null) return;
+  try {
+    await call('POST', `/api/pause/${enc(path)}?what=all${reason ? '&reason=' + encodeURIComponent(reason) : ''}`);
+    toast(t('{0} is paused', path)); refresh();
+  } catch (e) { toast(e.message, true); }
+}
+async function resumeEntity(path) {
+  try { await call('POST', `/api/resume/${enc(path)}`); toast(t('{0} is running again', path)); refresh(); } catch (e) { toast(e.message, true); }
+}
+
 // Fill level against MaxSizeInMessages / MaxSizeInBytes: amber from 80%, red when full; "–" without limits.
 function fullCell(s) {
   const size = t('size {0}', bytes(s.sizeBytes || 0));
@@ -395,11 +423,11 @@ async function refresh() {
     const consOf = s => { const e = cons?.entities.find(x => x.entity.toLowerCase() === s.path.toLowerCase()); return e ? e.push + e.pull : null; };
     const consCell = s => { if (stale || !cons) return dash; const n = consOf(s);
       return n === null ? '–' : n === 0 && s.active > 0 ? `<span class="dl" title="${t('Messages wait and nobody consumes them')}">0</span>` : String(n); };
-    $('stats').innerHTML = stats.map(s => `<tr><td class="path"><bdi>${s.path.split('/').map(esc).join('/<wbr>')}</bdi></td><td><span class="tag">${t(s.kind)}</span></td>
+    $('stats').innerHTML = stats.map(s => `<tr><td class="path"><bdi>${s.path.split('/').map(esc).join('/<wbr>')}</bdi>${pausedTag(s)}</td><td><span class="tag">${t(s.kind)}</span></td>
       <td class="num">${s.active}${s.retrying ? ` <span class="muted" title="${t('{0} failed message(s) waiting to retry', s.retrying)}">+${s.retrying}↻</span>` : ''}</td><td class="num">${stale ? dash : s.locked}</td><td class="num">${s.scheduled}</td><td class="num">${s.deferred}</td>
       <td class="num ${s.deadLetter ? 'dl' : ''}">${s.deadLetter}</td><td class="num">${stale ? dash : s.lockedSessions}</td><td class="num">${consCell(s)}</td><td class="num">${stale ? dash : fullCell(s)}</td><td class="num">${stale ? dash : rate(s, 'in')}</td><td class="num">${stale ? dash : rate(s, 'out')}</td><td class="num">${stale ? dash : s.totalEnqueued}</td>
       <td class="actions"><button class="ghost" data-path="${esc(s.path)}" onclick="peek(this.dataset.path)">${t('peek')}</button> <button class="ghost" data-path="${esc(s.path)}/$deadletter" onclick="peek(this.dataset.path)">${t('DLQ')}</button>
-      ${stale ? '' : `<button class="ghost" data-path="${esc(s.path)}" onclick="resubmit(this.dataset.path)">${t('resubmit DLQ')}</button> <button class="ghost" data-path="${esc(s.path)}" onclick="purge(this.dataset.path)">${t('purge')}</button>`}</td></tr>`).join('')
+      ${stale ? '' : `<button class="ghost" data-path="${esc(s.path)}" onclick="resubmit(this.dataset.path)">${t('resubmit DLQ')}</button> <button class="ghost" data-path="${esc(s.path)}" onclick="purge(this.dataset.path)">${t('purge')}</button> ${pauseButton(s)}`}</td></tr>`).join('')
       || `<tr><td colspan="14" class="muted">${t('No queues or subscriptions yet.')}</td></tr>`;
     $('exchanges').innerHTML = topo.exchanges.map(e => `<tr><td>${ltr(e.name)}</td><td><span class="tag">${esc(e.type)}</span></td><td>${
       topo.bindings.filter(b => b.exchange.toLowerCase() === e.name.toLowerCase()).map(b => `<bdi>${esc(b.routingKey || '∅')} → ${esc(b.destination)}</bdi>`).join('<br>') || '—'}</td></tr>`).join('')

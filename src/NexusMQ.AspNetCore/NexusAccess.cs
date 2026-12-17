@@ -418,7 +418,8 @@ public sealed partial class NexusAuthorizer
         if (route == "/consumers") return (NexusRights.Monitor, null);
         if (route.StartsWith("/consumers/")) return (NexusRights.Monitor, path);
         if (route.StartsWith("/deadletters/groups/")) return (NexusRights.Listen, path); // like peek: reading messages
-        if (route.StartsWith("/messages/") || route.StartsWith("/resubmit/") || route.StartsWith("/deadletters/")) return (NexusRights.Manage, path);
+        if (route.StartsWith("/messages/") || route.StartsWith("/resubmit/") || route.StartsWith("/deadletters/")
+            || route.StartsWith("/pause/") || route.StartsWith("/resume/")) return (NexusRights.Manage, path);
         if (route.StartsWith("/topics/{topic}/subscriptions/")) return (NexusRights.Manage, $"{V("topic")}/subscriptions/{V("name")}");
         if (route.StartsWith("/queues/") || route.StartsWith("/topics/")) return (NexusRights.Manage, V("name"));
         if (route.StartsWith("/exchanges/")) return (NexusRights.Manage, "exchanges/" + V("name"));

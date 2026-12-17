@@ -79,6 +79,7 @@ groups:
         expr: |
           (sum by (entity) (nexusmq_entity_active_messages{copy!="true"}) > 0)
             and on (entity) (sum by (entity) (nexusmq_entity_consumers) == 0)
+            unless on (entity) (max by (entity) (nexusmq_entity_receive_paused{copy!="true"}) == 1)
         for: 10m
         labels: { severity: warning }
         annotations:
@@ -104,6 +105,15 @@ groups:
           summary: "{{ $labels.entity }} is full: messages {{ $labels.action }}"
           description: "In the last 10 minutes {{ $labels.entity }} was full and messages were {{ $labels.action }}."
           runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqentityoverflowing"
+
+      - alert: NexusMQEntityPaused
+        # Paused on purpose (nexusmq pause), but still paused an hour later: easy to forget. 0 = not paused.
+        expr: (time() - max by (entity) (nexusmq_entity_paused_since_timestamp_seconds{copy!="true"} > 0)) > 3600
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.entity }} has been paused for over an hour"
+          description: "Sends or receives of {{ $labels.entity }} are paused (nexusmq stats shows what and why). Resume it when the reason is dealt with: nexusmq resume {{ $labels.entity }}."
+          runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqentitypaused"
 
       - alert: NexusMQBackupTooOld
         # Only where scheduled backups are on (NexusMQ:Backup:Every): the newest backup on any server is over two intervals old.

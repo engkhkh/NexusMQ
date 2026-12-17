@@ -57,6 +57,22 @@ public sealed class NexusAdminClient
             .ConfigureAwait(false))["resubmitted"];
 
     /// <summary>
+    /// Pause a queue or subscription (adds to what is already paused), e.g. while a downstream system is repaired:
+    /// <see cref="NexusPause.Receives"/> keeps accepting messages and delivers none (consumers stay connected and continue on
+    /// resume), <see cref="NexusPause.Sends"/> refuses new messages (code "EntityDisabled"). Subscriptions pause receives only.
+    /// Re-declaring the entity (CreateQueueAsync at start-up) does not resume it. Needs Manage.
+    /// </summary>
+    public Task<NexusEntityStats> PauseAsync(string entityPath, NexusPause what = NexusPause.All, string? reason = null, CancellationToken ct = default) =>
+        _client.SendAsync<NexusEntityStats>(HttpMethod.Post,
+            $"api/pause/{NexusClient.Encode(entityPath)}?what={PauseWhat(what)}{(reason is null ? "" : "&reason=" + Uri.EscapeDataString(reason))}", null, ct);
+
+    /// <summary>Resume what was paused (default everything); waiting consumers get the messages at once.</summary>
+    public Task<NexusEntityStats> ResumeAsync(string entityPath, NexusPause what = NexusPause.All, CancellationToken ct = default) =>
+        _client.SendAsync<NexusEntityStats>(HttpMethod.Post, $"api/resume/{NexusClient.Encode(entityPath)}?what={PauseWhat(what)}", null, ct);
+
+    private static string PauseWhat(NexusPause what) => what switch { NexusPause.Sends => "send", NexusPause.Receives => "receive", _ => "all" };
+
+    /// <summary>
     /// Who consumes what on the server (the leader in a cluster): WebSocket subscribers (processors) and recent HTTP receivers,
     /// with their key, client name, prefetch, messages in flight and last activity, plus every entity's waiting messages and
     /// consumer count. Needs the Monitor right (on that entity, or broker-wide for all).

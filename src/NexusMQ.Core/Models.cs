@@ -122,6 +122,18 @@ public sealed class ReceivedMessage
 }
 
 /// <summary>Settings shared by queues and subscriptions.</summary>
+/// <summary>Whether a queue or subscription accepts messages and delivers them (like Azure Service Bus entity status).</summary>
+public enum EntityStatus
+{
+    Active,
+    /// <summary>New messages are refused (<see cref="NexusErrorCode.EntityDisabled"/>); consumers still receive. Queues only.</summary>
+    SendDisabled,
+    /// <summary>Messages are accepted and kept, but nothing is delivered; consumers stay connected and get them on resume.</summary>
+    ReceiveDisabled,
+    /// <summary>Both: nothing in, nothing out. Queues only.</summary>
+    Disabled
+}
+
 public sealed class QueueOptions
 {
     public TimeSpan LockDuration { get; set; } = TimeSpan.FromSeconds(30);
@@ -166,6 +178,20 @@ public sealed class QueueOptions
     public TimeSpan MaxRetryDelay { get; set; } = TimeSpan.FromMinutes(10);
     /// <summary>Spread retries: each delay is randomly 0–20% shorter, so many messages failing together do not all come back together.</summary>
     public bool RetryJitter { get; set; }
+
+    /// <summary>
+    /// Paused for sends, receives or both. Set by <see cref="Broker.Pause"/> / <see cref="Broker.Resume"/> only: declaring an
+    /// existing entity again (as apps do at start-up) keeps its status, so a restarting app cannot resume it by accident.
+    /// </summary>
+    public EntityStatus Status { get; set; }
+    /// <summary>When <see cref="Status"/> last changed.</summary>
+    public DateTimeOffset? StatusChangedUtc { get; set; }
+    /// <summary>Why it is paused (free text from whoever paused it), shown in stats, the dashboard and the doctor.</summary>
+    public string? StatusReason { get; set; }
+
+    internal QueueOptions Copy() => (QueueOptions)MemberwiseClone();
+    internal bool SendPaused => Status is EntityStatus.SendDisabled or EntityStatus.Disabled;
+    internal bool ReceivePaused => Status is EntityStatus.ReceiveDisabled or EntityStatus.Disabled;
 }
 
 /// <summary>How the retry delay grows with each failed delivery.</summary>
@@ -282,6 +308,10 @@ public sealed class EntityStats
     public string Overflow { get; init; } = nameof(OverflowPolicy.RejectNew);
     /// <summary>How full the entity is against its limits: the larger of messages/max and bytes/max; 0 without limits.</summary>
     public double FillRatio { get; init; }
+    /// <summary>Active, SendDisabled, ReceiveDisabled or Disabled.</summary>
+    public EntityStatus Status { get; init; }
+    public DateTimeOffset? StatusChangedUtc { get; init; }
+    public string? StatusReason { get; init; }
 }
 
 public sealed class BrokerOptions

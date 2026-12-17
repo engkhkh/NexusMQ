@@ -20,7 +20,9 @@ public enum NexusErrorCode
     /// <summary>This server is a standby; send requests to the primary.</summary>
     Standby,
     /// <summary>The change was not confirmed by a majority of the cluster in time (outcome unknown; retrying may duplicate).</summary>
-    NotCommitted
+    NotCommitted,
+    /// <summary>The entity is paused for this operation (sends or receives); see <see cref="EntityStatus"/>.</summary>
+    EntityDisabled
 }
 
 public sealed class NexusException(NexusErrorCode code, string message) : Exception(message)

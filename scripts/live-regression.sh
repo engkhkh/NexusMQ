@@ -141,6 +141,17 @@ if want cli; then
   check "metrics count the delayed retry" bash -c "curl -s localhost:5700/api/metrics | grep -q 'nexusmq_messages_retry_delayed_total{entity=\"cliretry\"} 1'"
   check "a bad retry delay is a usage error" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 create queue clibad --retry-delay soon; test \$? -eq 2"
   check "sessions refuse a retry delay" bash -c "! dotnet '$CLI_DLL' --url http://localhost:5700 create queue clibad --session --retry-delay 1s 2>/dev/null"
+  cli "${C[@]}" create queue clipause >/dev/null
+  check "pause receives with a reason" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 pause clipause --receive --reason 'db repair' | grep -q 'clipause is paused: receives (db repair)'"
+  cli "${C[@]}" send clipause during-pause >/dev/null
+  check "stats shows what is paused" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 stats | grep clipause | grep -q 'receives'"
+  check "nothing is delivered while paused" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 receive clipause --wait 0.5 | grep -q 'no messages'"
+  check "the doctor reports the pause" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 doctor | grep -q 'clipause has been paused for receives'"
+  check "a re-declare does not resume it" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 create queue clipause --max-delivery 5 >/dev/null && dotnet '$CLI_DLL' --url http://localhost:5700 stats --json | python3 -c 'import json,sys; s=[x for x in json.load(sys.stdin) if x[\"path\"]==\"clipause\"][0]; assert s[\"status\"]==\"ReceiveDisabled\", s'"
+  check "pause sends as well" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 pause clipause --send | grep -q 'paused: sends+receives'"
+  check "a paused send is refused (exit 1)" bash -c "out=\$(dotnet '$CLI_DLL' --url http://localhost:5700 send clipause refused 2>&1); test \$? -eq 1 && echo \"\$out\" | grep -q 'paused for sends'"
+  check "metrics show the pause" bash -c "curl -s localhost:5700/api/metrics | grep -q 'nexusmq_entity_receive_paused{entity=\"clipause\",kind=\"queue\"} 1'"
+  check "resume delivers what waited" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 resume clipause | grep -q 'clipause is active' && dotnet '$CLI_DLL' --url http://localhost:5700 receive clipause --wait 3 | grep -q 'during-pause'"
   cli "${C[@]}" create queue cliconsumed >/dev/null
   cli "${C[@]}" send cliconsumed waiting >/dev/null
   check "consumers lists a queue waiting with no consumer" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 consumers | grep -A20 'no consumer' | grep -q 'cliconsumed: 1'"
