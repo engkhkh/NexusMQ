@@ -8,7 +8,10 @@ namespace NexusMQ.Core;
 /// <summary>
 /// Azure Service Bus-style SQL filter (subset of SQL-92) evaluated against message properties.
 /// <para>Identifiers: <c>sys.MessageId, sys.CorrelationId, sys.Subject (sys.Label), sys.To, sys.ReplyTo,
-/// sys.ContentType, sys.SessionId, sys.Priority</c>; anything else (optionally prefixed <c>user.</c>, or written <c>[with spaces]</c>)
+/// sys.ContentType, sys.SessionId, sys.Priority</c>, and for searching stored messages also <c>sys.SequenceNumber, sys.DeliveryCount,
+/// sys.State (Active, Locked, Scheduled, Deferred), sys.EnqueuedTimeUtc and sys.ScheduledEnqueueTimeUtc (ISO 8601 text, so
+/// <c>&gt; '2026-12-18T09:00'</c> works), sys.RetryAfterUtc, sys.DeadLetterReason, sys.DeadLetterErrorDescription,
+/// sys.DeadLetterSource, sys.Size (body bytes) and sys.Body (the body as UTF-8 text)</c>; anything else (optionally prefixed <c>user.</c>, or written <c>[with spaces]</c>)
 /// is an application property.</para>
 /// <para>Operators: <c>= &lt;&gt; != &gt; &gt;= &lt; &lt;= AND OR NOT LIKE (with % and _ and ESCAPE) IN (...) IS [NOT] NULL EXISTS(prop)</c>,
 /// parentheses, literals <c>'text'</c>, numbers, TRUE, FALSE, NULL. Values that look like numbers compare numerically.</para>
@@ -28,8 +31,14 @@ public sealed class SqlFilter
     }
 
     /// <summary>Parse (and cache) a filter. Throws <see cref="NexusException"/> (BadRequest) on syntax errors.</summary>
-    public static SqlFilter Parse(string expression) =>
-        Cache.GetOrAdd(expression, e => new SqlFilter(e, new Parser(e).ParseAll()));
+    public static SqlFilter Parse(string expression)
+    {
+        if (Cache.TryGetValue(expression, out var cached)) return cached;
+        if (Cache.Count >= MaxCached) Cache.Clear(); // searches are typed freely: keep the cache bounded
+        return Cache.GetOrAdd(expression, e => new SqlFilter(e, new Parser(e).ParseAll()));
+    }
+
+    private const int MaxCached = 2_000;
 
     /// <summary>True only when the expression evaluates to TRUE (UNKNOWN/NULL counts as no match, like SQL).</summary>
     public bool Matches(BrokerMessage message) => _eval(message) == true;
@@ -293,6 +302,17 @@ public sealed class SqlFilter
                     "contenttype" => m => m.ContentType,
                     "sessionid" => m => m.SessionId,
                     "priority" => m => m.Priority.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    "sequencenumber" => m => m.SequenceNumber.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    "deliverycount" => m => m.DeliveryCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    "state" => m => m.State.ToString(),
+                    "enqueuedtimeutc" => m => m.EnqueuedTimeUtc == default ? null : Iso(m.EnqueuedTimeUtc),
+                    "scheduledenqueuetimeutc" => m => m.ScheduledEnqueueTimeUtc is { } t ? Iso(t) : null,
+                    "retryafterutc" => m => m.RetryAfterUtc is { } t ? Iso(t) : null,
+                    "deadletterreason" => m => m.DeadLetterReason,
+                    "deadlettererrordescription" => m => m.DeadLetterErrorDescription,
+                    "deadlettersource" => m => m.DeadLetterSource,
+                    "size" => m => (m.Body?.Length ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    "body" => m => m.Body is null ? null : System.Text.Encoding.UTF8.GetString(m.Body),
                     _ => throw new NexusException(NexusErrorCode.BadRequest, $"Unknown system property '{name}'.")
                 };
             }
@@ -302,6 +322,9 @@ public sealed class SqlFilter
     }
 
     // ===================================================================== evaluation helpers
+
+    // Sortable as text: '2026-12-18T09:30:00.000Z' > '2026-12-18T09' compares the way people expect.
+    private static string Iso(DateTimeOffset t) => t.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
 
     private static string AsString(object v) => v switch
     {

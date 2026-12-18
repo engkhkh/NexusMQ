@@ -104,6 +104,11 @@
     </section>
     <section>
       <h2>Messages <span id="peekPath" class="tag"></span> <button class="ghost" id="peekReload" style="display:none" onclick="peek(currentPath)">reload</button></h2>
+      <form id="searchBox" style="display:none;margin:4px 0" onsubmit="event.preventDefault(); search()">
+        <input id="searchFilter" dir="ltr" style="width:60%" placeholder="Filter, e.g. customerId = 'C-17' or sys.DeliveryCount > 2">
+        <button type="submit">search</button> <button type="button" class="ghost" onclick="$('searchFilter').value=''; peek(currentPath)">clear</button>
+        <span id="searchNote" class="muted"></span>
+      </form>
       <div id="dlGroupsBox" style="display:none">
         <p style="color:var(--muted);margin:4px 0">Dead letters grouped by reason and error (ids and numbers ignored). A group action only touches the messages counted here.</p>
         <table>
@@ -241,6 +246,10 @@ const AR = {
   'Purged {0}': 'حُذفت {0} رسالة', 'Resubmitted {0}': 'أُعيدت {0} رسالة', 'Resent to {0} destination(s)': 'أُعيد إرسالها إلى {0} وجهة',
   'Key created': 'تم إنشاء المفتاح', 'Key deleted': 'تم حذف المفتاح',
   'Purge all messages in {0}?': 'حذف كل الرسائل في {0}؟',
+  "Filter, e.g. customerId = 'C-17' or sys.DeliveryCount > 2": "فلتر، مثلاً customerId = 'C-17' أو sys.DeliveryCount > 2",
+  'search': 'بحث', 'clear': 'مسح', 'No message matches.': 'لا توجد رسالة مطابقة.',
+  '{0} match(es) in {1} message(s)': '{0} نتيجة من {1} رسالة',
+  '{0} match(es) in the first {1} message(s); there may be more': '{0} نتيجة في أول {1} رسالة؛ قد يوجد المزيد',
   'paused: sends': 'موقوف: الإرسال', 'paused: receives': 'موقوف: الاستلام', 'paused: sends and receives': 'موقوف: الإرسال والاستلام',
   'since {0}': 'منذ {0}', 'pause': 'إيقاف مؤقت', 'resume': 'استئناف', '{0} is paused': 'تم إيقاف {0} مؤقتاً', '{0} is running again': 'عاد {0} للعمل',
   'Pause {0}? Sends are refused and nothing is delivered until you resume it (a subscription keeps receiving copies). Reason (optional):':
@@ -453,20 +462,39 @@ function decode(b64) { try { return new TextDecoder().decode(Uint8Array.from(ato
 let currentPath = null, currentMsgs = [];
 async function peek(path) {
   try {
+    if (path !== currentPath) $('searchFilter').value = '';
     currentPath = path;
+    if ($('searchFilter').value.trim()) return await search();
     currentMsgs = await call('GET', `/api/peek/${enc(path)}?max=100${serving ? '' : '&stale=true'}`);
-    $('peekPath').textContent = path; $('peekReload').style.display = ''; $('msgDetail').style.display = 'none';
-    const isDlq = path.endsWith('/$deadletter');
-    $('msgs').innerHTML = currentMsgs.map((m, i) => `<tr>
-      <td>${m.sequenceNumber}</td><td>${m.subject ? `<bdi>${esc(m.subject)}</bdi>` : ''}</td><td>${m.retryAfterUtc ? `<span class="tag" title="${esc(t('delivered again at {0}', dateTime(m.retryAfterUtc)))}">${t('Retrying')}</span>` : `<span class="tag">${t(m.state)}</span>`}${m.priority ? ` <span class="tag" title="${t('priority')}">p${m.priority}</span>` : ''}</td><td class="num">${m.deliveryCount}</td>
-      <td class="${m.deadLetterReason ? 'dl' : ''}">${m.deadLetterReason ? ltr(m.deadLetterReason) : ''}</td>
-      <td dir="ltr" style="max-width:260px;overflow:hidden;text-overflow:ellipsis">${esc(decode(m.bodyBase64).slice(0, 80))}</td>
-      <td class="actions"><button class="ghost" onclick="showMsg(${i})">${t('view')}</button>${serving ? `
-          <button class="ghost" onclick="resend(${m.sequenceNumber})">${t(isDlq ? 'resubmit' : 'resend')}</button>
-          <button class="ghost" onclick="deleteMsg(${m.sequenceNumber})">${t('delete')}</button>` : ''}</td></tr>`).join('')
-      || `<tr><td colspan="7" class="muted">${t('(empty)')}</td></tr>`;
-    await loadDlGroups(isDlq ? path : null);
+    $('searchNote').textContent = '';
+    await renderMsgs(path);
   } catch (e) { toast(e.message, true); }
+}
+// Find messages with a SQL filter (the subscriptions' language plus sys.DeliveryCount, sys.State, sys.Body, ...).
+async function search() {
+  const filter = $('searchFilter').value.trim();
+  if (!filter) return peek(currentPath);
+  try {
+    const r = await call('GET', `/api/search/${enc(currentPath)}?filter=${encodeURIComponent(filter)}&max=100${serving ? '' : '&stale=true'}`);
+    currentMsgs = r.messages;
+    $('searchNote').textContent = r.nextFromSequence == null
+      ? t('{0} match(es) in {1} message(s)', r.messages.length, r.scanned.toLocaleString(LOCALE))
+      : t('{0} match(es) in the first {1} message(s); there may be more', r.messages.length, r.scanned.toLocaleString(LOCALE));
+    await renderMsgs(currentPath);
+  } catch (e) { toast(e.message, true); }
+}
+async function renderMsgs(path) {
+  $('peekPath').textContent = path; $('peekReload').style.display = ''; $('searchBox').style.display = ''; $('msgDetail').style.display = 'none';
+  const isDlq = path.endsWith('/$deadletter');
+  $('msgs').innerHTML = currentMsgs.map((m, i) => `<tr>
+    <td>${m.sequenceNumber}</td><td>${m.subject ? `<bdi>${esc(m.subject)}</bdi>` : ''}</td><td>${m.retryAfterUtc ? `<span class="tag" title="${esc(t('delivered again at {0}', dateTime(m.retryAfterUtc)))}">${t('Retrying')}</span>` : `<span class="tag">${t(m.state)}</span>`}${m.priority ? ` <span class="tag" title="${t('priority')}">p${m.priority}</span>` : ''}</td><td class="num">${m.deliveryCount}</td>
+    <td class="${m.deadLetterReason ? 'dl' : ''}">${m.deadLetterReason ? ltr(m.deadLetterReason) : ''}</td>
+    <td dir="ltr" style="max-width:260px;overflow:hidden;text-overflow:ellipsis">${esc(decode(m.bodyBase64).slice(0, 80))}</td>
+    <td class="actions"><button class="ghost" onclick="showMsg(${i})">${t('view')}</button>${serving ? `
+        <button class="ghost" onclick="resend(${m.sequenceNumber})">${t(isDlq ? 'resubmit' : 'resend')}</button>
+        <button class="ghost" onclick="deleteMsg(${m.sequenceNumber})">${t('delete')}</button>` : ''}</td></tr>`).join('')
+    || `<tr><td colspan="7" class="muted">${t($('searchFilter').value.trim() ? 'No message matches.' : '(empty)')}</td></tr>`;
+  await loadDlGroups(isDlq ? path : null);
 }
 let dlGroups = [];
 async function loadDlGroups(path) {

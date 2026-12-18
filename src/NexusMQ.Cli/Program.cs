@@ -96,6 +96,36 @@ try
             break;
         }
 
+        case "search":
+        {
+            // Find messages with a SQL filter in an entity and (--dlq) its dead-letter queue; nothing is locked.
+            var entity = a.Required("entity");
+            var filter = a.Next() ?? a.Opt("filter") ?? throw new CliException("Give a filter: nexusmq search <entity> \"customerId = 'C-17'\"");
+            var max = int.Parse(a.Opt("max") ?? "20");
+            var paths = a.Has("dlq") ? new[] { entity, entity.TrimEnd('/') + "/$deadletter" } : [entity];
+            var all = new List<NexusReceivedMessage>();
+            var notes = new List<string>();
+            foreach (var path in paths)
+            {
+                var r = client.CreateReceiver(path);
+                long from = long.Parse(a.Opt("from") ?? "0");
+                int scanned = 0;
+                long? next;
+                do
+                {
+                    var page = await r.SearchMessagesAsync(filter, Math.Min(1000, max - all.Count), from, ct: cts.Token);
+                    all.AddRange(page.Messages);
+                    scanned += page.Scanned;
+                    next = page.NextFromSequence;
+                    from = next ?? 0;
+                } while (next is not null && all.Count < max);
+                notes.Add(next is null ? $"{path}: searched all {scanned:N0}" : $"{path}: searched {scanned:N0}, more after --from {next}");
+            }
+            Out.Messages(all, json, jsonOut);
+            if (!json) Console.WriteLine($"{all.Count} match(es){(all.Count >= max ? $" (first {max}; --max for more)" : "")}. {string.Join("; ", notes)}.");
+            break;
+        }
+
         case "receive":
         {
             // Peek-lock, print, then complete (default) / abandon (--abandon) / dead-letter (--deadletter).

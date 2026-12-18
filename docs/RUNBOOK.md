@@ -133,6 +133,10 @@ group when the command looked are touched, so new failures after a bad fix stay 
 do not want with `deadletters orders delete <group>`. `resubmit orders` (all) and `resend 'orders/$deadletter' <seq>` (one)
 still work.
 
+**Find one:** to find a particular customer's or order's dead letter, search instead of paging:
+`nexusmq … search orders "customerId = 'C-17'" --dlq`, or `"sys.DeadLetterErrorDescription LIKE '%timeout%'"` on
+`orders/$deadletter` (or the dashboard's filter box in the DLQ view).
+
 **Prevent:** if the reason is `MaxDeliveryCountExceeded` and the cause is a downstream system that was briefly down, the
 retries came back too fast to outlast it. Give the queue a back-off (`create queue orders --retry-delay 5s --max-retry-delay 10m`,
 or `RetryDelay` in code): failed messages then wait 5 s, 10 s, 20 s … between attempts, shown as RETRYING in `stats` and `+N↻`

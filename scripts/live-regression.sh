@@ -152,6 +152,13 @@ if want cli; then
   check "a paused send is refused (exit 1)" bash -c "out=\$(dotnet '$CLI_DLL' --url http://localhost:5700 send clipause refused 2>&1); test \$? -eq 1 && echo \"\$out\" | grep -q 'paused for sends'"
   check "metrics show the pause" bash -c "curl -s localhost:5700/api/metrics | grep -q 'nexusmq_entity_receive_paused{entity=\"clipause\",kind=\"queue\"} 1'"
   check "resume delivers what waited" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 resume clipause | grep -q 'clipause is active' && dotnet '$CLI_DLL' --url http://localhost:5700 receive clipause --wait 3 | grep -q 'during-pause'"
+  cli "${C[@]}" create queue clisearch --max-delivery 1 >/dev/null
+  for c in C-17 C-18 C-17; do cli "${C[@]}" send clisearch "{\"customer\":\"$c\"}" --prop customerId=$c >/dev/null; done
+  check "search by an application property" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search clisearch \"customerId = 'C-17'\" | grep -q '2 match(es). clisearch: searched all 3'"
+  check "search the body" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search clisearch \"sys.Body LIKE '%C-18%'\" --json | python3 -c 'import json,sys; rows=[json.loads(l) for l in sys.stdin]; assert [r[\"properties\"][\"customerId\"] for r in rows]==[\"C-18\"], rows'"
+  dotnet "$CLI_DLL" --url http://localhost:5700 receive clisearch --deadletter >/dev/null
+  check "search includes dead letters with --dlq" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search clisearch \"customerId = 'C-17'\" --dlq | grep -q '2 match(es). clisearch: searched all 2; clisearch/\$deadletter: searched all 1'"
+  check "a bad filter is explained" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search clisearch 'customerId =' 2>&1 | grep -qi 'unexpected end'"
   cli "${C[@]}" create queue cliconsumed >/dev/null
   cli "${C[@]}" send cliconsumed waiting >/dev/null
   check "consumers lists a queue waiting with no consumer" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 consumers | grep -A20 'no consumer' | grep -q 'cliconsumed: 1'"

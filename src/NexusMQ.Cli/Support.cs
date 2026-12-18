@@ -9,7 +9,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Switches =
-        ["json", "session", "retry-jitter", "send", "receive", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "firing", "strict", "merge", "no-keys", "dry-run", "move", "copy", "none"];
+        ["json", "session", "retry-jitter", "send", "receive", "dlq", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "firing", "strict", "merge", "no-keys", "dry-run", "move", "copy", "none"];
 
     private readonly List<string> _positional = [];
     private readonly List<(string Name, string? Value)> _options = [];
@@ -206,6 +206,8 @@ internal static class Help
                        [--delay seconds] [--ttl seconds] [--message-id id] [--routing-key key] [--priority n]
                        (entity = queue, topic, or exchanges/<name>; the body can also be piped in)
           nexusmq peek <entity> [--max 20] [--from seq]                  browse without locking
+          nexusmq search <entity> "<filter>" [--dlq] [--max 20]          find messages, e.g. "customerId = 'C-17'",
+                                              "sys.DeliveryCount > 2", "sys.Body LIKE '%timeout%'"; --dlq also dead letters
           nexusmq receive <entity> [--max 1] [--wait 5] [--abandon [--retry-after 30s] | --deadletter]   lock, print, complete
           nexusmq listen <entity> [--abandon | --delete]                 stream until Ctrl+C
           nexusmq purge <entity>              nexusmq resubmit <entity>  (move all dead letters back)

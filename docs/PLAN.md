@@ -700,6 +700,28 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   signal on resume, no send check, the copy without status); over HTTP and WebSocket (rights, 409, audit, a processor idling and
   continuing, consumers and the doctor); a cluster whose new leader keeps the pause; CLI regression. 387 tests.
 
+## Finding messages (Phase 35, 1.34)
+- `MessageSearch.Run(peek, filter, from, max, scanLimit)` (Core): reads the entity through peek in pages of 1,000 and keeps what
+  the SQL filter matches; nothing is locked, removed or counted as a delivery, and the entity is never held for long. Because it
+  only needs peek, a follower or standby answers it from its own copy (`?stale=true`), like peek.
+- The subscriptions' filter language plus system properties for stored messages: `sys.SequenceNumber`, `sys.DeliveryCount`,
+  `sys.State` (Active, Locked, Scheduled, Deferred), `sys.EnqueuedTimeUtc` / `sys.ScheduledEnqueueTimeUtc` / `sys.RetryAfterUtc`
+  (ISO 8601 UTC text, so `> '2026-12-18T09:00'` compares as time), `sys.DeadLetterReason`, `sys.DeadLetterErrorDescription`,
+  `sys.DeadLetterSource`, `sys.Size` (body bytes) and `sys.Body` (UTF-8 text, for `LIKE '%C-17%'`).
+- Up to `max` matches (1–1000, default 100) after looking at up to `scanLimit` messages (default 100,000, at most 1,000,000);
+  `nextFromSequence` says where to continue, null when the whole entity was searched.
+- Found while building it: parsed filters were cached forever (fine for a few subscriptions, not for typed searches). The cache
+  is now cleared at 2,000 expressions.
+- HTTP `GET /api/search/{**path}?filter=&max=&from=&scanLimit=` (Listen on the entity, like peek; 400 with the parser's message
+  for a bad filter). Client `receiver.SearchMessagesAsync(...)` (`NexusSearchResult`) and `SearchAllMessagesAsync` (every page).
+  CLI `nexusmq search <entity> "<filter>" [--dlq] [--max 20] [--from seq] [--json]` (`--dlq` searches the dead-letter queue
+  too). Dashboard: a filter box above the messages (peek or DLQ view) with how many matched in how many messages, in both languages.
+- Tests: application and system properties, state, tries and time, dead letters by reason, description and source, paging by
+  matches and by scan limit (every match once across pages), bad requests, the cache bound, a follower's copy (sabotage: cursor
+  off by one, unbounded cache, `max` ignored); over HTTP with quotes, `&`, `%` and Arabic in filters, 2,200 messages across pages,
+  nothing locked, scoped Listen rights; a cluster follower answering with `?stale` and refusing without it; CLI regression.
+  397 tests.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -754,7 +776,8 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   delay from receivers and processors, kept through restarts and leader changes; visible in peek, stats, CLI, dashboard and metrics.
 - **Phase 34 (done)**: pausing entities: sends, receives or both on a queue (receives on a subscription), with a reason, from the
   API, CLI and dashboard; consumers stay connected; kept by re-declares, restarts and leader changes; doctor, metrics and an alert.
-- **Phase 35 (next)**: finding messages: peek with a filter in the subscriptions' SQL language (`customerId = 'C-17' AND
-  sys.DeliveryCount > 2`) over an entity and its dead-letter queue, in the API, CLI and dashboard, so one customer's order or
-  every message of a failed batch can be found without paging through them.
+- **Phase 35 (done)**: finding messages: SQL filters over stored messages (application properties, delivery count, state, times,
+  dead-letter details, size, body) in the API, client, CLI and dashboard, also on followers; pages through large entities.
+- **Phase 36 (next)**: acting on what a search finds: resend, move or delete every message a filter matches (with a dry run and an
+  `upTo` sequence number, as for dead-letter groups), in the API, CLI and dashboard.
 - **Later**: a published benchmark on proper hardware.

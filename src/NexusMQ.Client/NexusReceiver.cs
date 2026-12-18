@@ -42,6 +42,32 @@ public sealed class NexusReceiver : IMessageSettler
         _client.SendAsync<List<NexusReceivedMessage>>(HttpMethod.Get,
             NexusClient.WithQuery($"api/peek/{_encodedPath}?max={maxMessages}&from={fromSequenceNumber}", _client.StaleQuery), null, ct);
 
+    /// <summary>
+    /// Find messages with a SQL filter, without locking or removing them (like peek): the subscriptions' language over
+    /// application properties, plus <c>sys.DeliveryCount</c>, <c>sys.State</c>, <c>sys.EnqueuedTimeUtc</c>, <c>sys.DeadLetterReason</c>,
+    /// <c>sys.Size</c>, <c>sys.Body</c> and the other system properties. Example: <c>customerId = 'C-17' AND sys.DeliveryCount &gt; 1</c>.
+    /// One call looks at up to <paramref name="scanLimit"/> messages; continue from <see cref="NexusSearchResult.NextFromSequence"/>
+    /// (or use <see cref="SearchAllMessagesAsync"/>). For dead letters, create the receiver for "entity/$deadletter". Needs Listen.
+    /// </summary>
+    public Task<NexusSearchResult> SearchMessagesAsync(string filter, int maxMessages = 100, long fromSequenceNumber = 0,
+        int scanLimit = 100_000, CancellationToken ct = default) =>
+        _client.SendAsync<NexusSearchResult>(HttpMethod.Get, NexusClient.WithQuery(
+            $"api/search/{_encodedPath}?filter={Uri.EscapeDataString(filter)}&max={maxMessages}&from={fromSequenceNumber}&scanLimit={scanLimit}",
+            _client.StaleQuery), null, ct);
+
+    /// <summary>Every message that matches <paramref name="filter"/>, searching the whole entity page by page.</summary>
+    public async IAsyncEnumerable<NexusReceivedMessage> SearchAllMessagesAsync(string filter,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        long? from = 0;
+        while (from is { } f)
+        {
+            var page = await SearchMessagesAsync(filter, 1000, f, ct: ct).ConfigureAwait(false);
+            foreach (var m in page.Messages) yield return m;
+            from = page.NextFromSequence;
+        }
+    }
+
     public Task<List<NexusReceivedMessage>> ReceiveDeferredMessagesAsync(IEnumerable<long> sequenceNumbers, CancellationToken ct = default) =>
         _client.SendAsync<List<NexusReceivedMessage>>(HttpMethod.Post, $"api/deferred/{_encodedPath}", sequenceNumbers.ToList(), ct);
 

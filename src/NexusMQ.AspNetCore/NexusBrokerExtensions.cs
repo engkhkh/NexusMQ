@@ -314,7 +314,7 @@ public static class NexusBrokerExtensions
 
     /// <summary>Read-only routes a follower or standby can answer from its own copy when asked with <c>?stale</c>.</summary>
     private static bool IsStaleCapable(PathString rest) =>
-        rest == "/stats" || rest == "/topology" || rest == "/metrics" || rest.StartsWithSegments("/peek");
+        rest == "/stats" || rest == "/topology" || rest == "/metrics" || rest.StartsWithSegments("/peek") || rest.StartsWithSegments("/search");
 
     private static IResult Error(NexusException ex) => Results.Json(
         new ErrorResponse { Code = ex.Code.ToString(), Message = ex.Message },
@@ -425,6 +425,15 @@ public static class NexusBrokerExtensions
 
         api.MapGet("/peek/{**path}", (NexusNode node, HttpContext http, string path, long? from, int? max) =>
             node.Reads(http).Peek(path, from ?? 0, Math.Clamp(max ?? 50, 1, 1000)).Select(m => MessageResponse.From(m)).ToList());
+
+        // Find messages with a SQL filter without locking them: ?filter=customerId = 'C-17'&max=100&from=&scanLimit=.
+        // Same right as peek (Listen), and like peek a follower can answer from its copy with ?stale=true.
+        api.MapGet("/search/{**path}", (NexusNode node, HttpContext http, string path, string? filter, long? from, int? max, int? scanLimit) =>
+        {
+            var reads = node.Reads(http);
+            var r = MessageSearch.Run((f, n) => reads.Peek(path, f, n), filter ?? "", from ?? 0, max ?? 100, scanLimit ?? MessageSearch.DefaultScanLimit);
+            return new { messages = r.Messages.Select(m => MessageResponse.From(m)).ToList(), scanned = r.Scanned, nextFromSequence = r.NextFromSequence };
+        });
 
         // Purge the entity, or with ?seq= delete a single message.
         api.MapDelete("/messages/{**path}", (Broker b, string path, long? seq) =>

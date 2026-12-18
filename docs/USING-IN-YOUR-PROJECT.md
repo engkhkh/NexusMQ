@@ -183,6 +183,12 @@ processor.ProcessMessageAsync += async args =>
 await receiver.AbandonMessageAsync(msg, TimeSpan.FromMinutes(1));   // the same with a receiver
 // Waiting messages: stats.Retrying, msg.RetryAfterUtc in peek. Not for session queues (it would break the order).
 
+// Find messages with a SQL filter, without locking them (like peek): application properties plus sys.DeliveryCount, sys.State,
+// sys.EnqueuedTimeUtc, sys.DeadLetterReason, sys.Size, sys.Body ... Needs Listen. CLI: nexusmq search orders "customerId = 'C-17'" --dlq
+var page = await client.CreateReceiver("orders").SearchMessagesAsync("customerId = 'C-17' AND sys.DeliveryCount > 1");
+await foreach (var m in client.CreateReceiver("orders/$deadletter").SearchAllMessagesAsync("sys.Body LIKE '%timeout%'"))
+    Console.WriteLine($"#{m.SequenceNumber} {m.DeadLetterReason}");
+
 // Pause a queue while something it depends on is repaired: messages keep arriving and wait, consumers stay connected and
 // continue when it is resumed. Re-declaring the queue at start-up does not resume it. Needs Manage; shown in stats and the doctor.
 await client.Admin.PauseAsync("orders", NexusPause.Receives, "payment provider outage");

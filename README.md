@@ -99,6 +99,10 @@ Set `NEXUSMQ_URL` and `NEXUSMQ_KEY` (or pass `--url` / `--key`). Run `nexusmq he
   downstream system is down. A handler can choose its own delay (`args.AbandonMessageAsync(TimeSpan.FromSeconds(30))`).
   `nexusmq create queue webhooks --retry-delay 5s --max-retry-delay 10m`; waiting messages show as RETRYING in `nexusmq stats`,
   `+N↻` on the dashboard and in the metrics.
+- **Finding messages:** `nexusmq search orders "customerId = 'C-17'" --dlq`, the dashboard's filter box above the messages, or
+  `receiver.SearchMessagesAsync(filter)`: the subscriptions' SQL language over application properties and `sys.DeliveryCount`,
+  `sys.State`, `sys.EnqueuedTimeUtc`, `sys.DeadLetterReason`, `sys.Body LIKE '%…%'` and more, without locking anything; pages
+  through large queues and works on followers too.
 - **Pausing:** stop deliveries, sends or both on a queue (deliveries on a subscription) while something downstream is repaired:
   `nexusmq pause orders --receive --reason "payment outage"`, then `nexusmq resume orders`. Messages keep arriving and wait,
   consumers stay connected and continue at once; an app re-declaring the queue does not resume it. Also in the dashboard

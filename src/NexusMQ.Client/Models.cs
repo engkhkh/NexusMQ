@@ -93,6 +93,17 @@ public sealed class NexusReceivedMessage
 }
 
 /// <summary>What a full queue or subscription does with a new message (RabbitMQ's <c>x-overflow</c>).</summary>
+/// <summary>A page of <see cref="NexusReceiver.SearchMessagesAsync"/> results.</summary>
+public sealed class NexusSearchResult
+{
+    /// <summary>The matches, in sequence-number order (peeked: not locked).</summary>
+    public List<NexusReceivedMessage> Messages { get; init; } = [];
+    /// <summary>How many messages were looked at.</summary>
+    public int Scanned { get; init; }
+    /// <summary>Continue from here for more; null when the whole entity has been searched.</summary>
+    public long? NextFromSequence { get; init; }
+}
+
 /// <summary>Whether a queue or subscription accepts and delivers messages (like Azure Service Bus entity status).</summary>
 public enum NexusEntityStatus { Active, SendDisabled, ReceiveDisabled, Disabled }
 

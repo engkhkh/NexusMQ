@@ -650,6 +650,30 @@ public sealed class ClusterTests : IDisposable
     }
 
     [Fact]
+    public async Task A_follower_answers_a_search_from_its_copy()
+    {
+        using var client = new NexusClient(AllUrls, "master");
+        await client.Admin.CreateQueueAsync("found");
+        await client.CreateSender("found").SendMessagesAsync(Enumerable.Range(0, 30).Select(i =>
+            new NexusMessage($"m{i}") { ApplicationProperties = { ["k"] = (i % 3).ToString() } }));
+        var leader = await LeaderId();
+        var follower = _ports.Keys.First(id => id != leader);
+        await using var f = new NexusClient(Url(follower), "master", new NexusClientOptions { StaleReads = true, FailoverWaitTime = TimeSpan.Zero });
+        NexusSearchResult? r = null;
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < deadline && r?.Messages.Count != 10)
+        {
+            r = await f.CreateReceiver("found").SearchMessagesAsync("k = '1'");
+            await Task.Delay(100);
+        }
+        Assert.Equal(10, r!.Messages.Count);
+        Assert.Equal(30, r.Scanned);
+        await using var strict = new NexusClient(Url(follower), "master", new NexusClientOptions { FailoverWaitTime = TimeSpan.Zero });
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => strict.CreateReceiver("found").SearchMessagesAsync("k = '1'"));
+        Assert.True(ex is NexusClientException { StatusCode: 503 } || ex is TimeoutException || ex.InnerException is not null, ex.ToString());
+    }
+
+    [Fact]
     public async Task Restarted_node_catches_up()
     {
         var leader = await LeaderId();
