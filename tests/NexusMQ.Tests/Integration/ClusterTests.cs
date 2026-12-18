@@ -661,7 +661,7 @@ public sealed class ClusterTests : IDisposable
         await using var f = new NexusClient(Url(follower), "master", new NexusClientOptions { StaleReads = true, FailoverWaitTime = TimeSpan.Zero });
         NexusSearchResult? r = null;
         var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (DateTime.UtcNow < deadline && r?.Messages.Count != 10)
+        while (DateTime.UtcNow < deadline && (r?.Messages.Count != 10 || r.Scanned != 30)) // until the copy has all 30
         {
             r = await f.CreateReceiver("found").SearchMessagesAsync("k = '1'");
             await Task.Delay(100);
