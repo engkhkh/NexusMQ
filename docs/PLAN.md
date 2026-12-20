@@ -722,6 +722,30 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   nothing locked, scoped Listen rights; a cluster follower answering with `?stale` and refusing without it; CLI regression.
   397 tests.
 
+## Acting on search results (Phase 36, 1.35)
+- `Broker.ApplyToMatching(path, filter, Resend|Move|Delete, to, upTo, dryRun, max)`: finds the matches with the search (pages
+  of 1,000, up to 1,000,000 messages looked at) and acts on each through the single-message operations (`ResendMessage`,
+  `DeleteMessage`), so limits, pauses, duplicate detection, routing and cluster replication all apply as usual.
+  - **Resend** copies to `to` or the same entity; from a dead-letter queue it moves back to where each message failed (delivery
+    count and dead-letter details cleared), as resending one message does. **Move** removes the originals (`to` is required
+    except for dead letters). **Delete** removes them.
+  - `upTo`: only messages up to that sequence number, so a dry run's count is what is acted on (`UpTo` in its result); later
+    arrivals are left alone. Locked messages are skipped by moves and deletes. A refused copy (full, paused, duplicate, no route)
+    keeps its original and is counted as failed with the first reason. `max` (default 10,000, at most 100,000) with `More`.
+  - Checked before anything happens: the action, `max`, a missing or pointless destination (move to itself, delete with one),
+    an unknown destination, the filter.
+- HTTP `POST /api/messages/bulk/{resend|move|delete}/{**path}?filter=&to=&upTo=&dryRun=&max=` (Manage on the entity and on `to`,
+  audited). Client `Admin.ApplyToMatchingAsync` (`NexusBulkAction`, `NexusBulkResult`). CLI `nexusmq search <entity> "<filter>"
+  --resend [--to x] | --move --to x | --delete --yes [--dry-run] [--dlq]`: a dry run first, then exactly those messages; delete
+  needs `--yes`. Dashboard: **resend matches**, **move matches**, **delete matches** next to the search results, each confirming
+  the dry run's count, in both languages.
+- Tests: dry run then delete with a locked message and a late arrival, dead letters back to their source by reason, copy vs move
+  (copies made in place are not copied again), refused copies into a full and a paused queue, bad requests changing nothing,
+  1,200 matches over page boundaries with `max` and `More` (sabotage: `upTo` ignored, a dry run that acts, a move keeping the
+  originals, `max` overshooting across pages, the last found only after strengthening the test); over HTTP (dry run and `upTo`
+  with a late arrival, quotes and `&` in the filter, audit, rights on the entity and on the destination); a cluster whose next
+  leader keeps a bulk move; CLI regression. 406 tests.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -778,6 +802,8 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   API, CLI and dashboard; consumers stay connected; kept by re-declares, restarts and leader changes; doctor, metrics and an alert.
 - **Phase 35 (done)**: finding messages: SQL filters over stored messages (application properties, delivery count, state, times,
   dead-letter details, size, body) in the API, client, CLI and dashboard, also on followers; pages through large entities.
-- **Phase 36 (next)**: acting on what a search finds: resend, move or delete every message a filter matches (with a dry run and an
-  `upTo` sequence number, as for dead-letter groups), in the API, CLI and dashboard.
+- **Phase 36 (done)**: acting on search results: resend, move or delete every match (dead letters back to where they failed),
+  with a dry run and `upTo`, in the API, client, CLI and dashboard.
+- **Phase 37 (next)**: scheduled messages: list what is coming and when, cancel or reschedule one or every match of a filter,
+  in the API, CLI and dashboard (a "Scheduled" view per entity).
 - **Later**: a published benchmark on proper hardware.

@@ -451,6 +451,20 @@ public static class NexusBrokerExtensions
             return new { delivered = b.ResendMessage(path, seq, string.IsNullOrEmpty(to) ? null : to, move) };
         });
 
+        // Act on every message a search filter matches: POST /messages/bulk/{resend|move|delete}/{path}?filter=...
+        // [&to=destination] [&upTo=highest sequence number to touch] [&dryRun=true] [&max=10000]. Manage on the entity (and on to).
+        api.MapPost("/messages/bulk/{action}/{**path}", (Broker b, NexusAuthorizer a, HttpContext h, string action, string path,
+            string? filter, string? to, long? upTo, bool? dryRun, int? max) =>
+        {
+            var kind = action.ToLowerInvariant() switch
+            {
+                "resend" => BulkAction.Resend, "move" => BulkAction.Move, "delete" => BulkAction.Delete,
+                _ => throw new NexusException(NexusErrorCode.BadRequest, $"Unknown action '{action}'. Use resend, move or delete.")
+            };
+            if (!string.IsNullOrEmpty(to)) a.Demand(a.Authenticate(NexusAuthorizer.PresentedKey(h)), NexusRights.Manage, to);
+            return b.ApplyToMatching(path, filter ?? "", kind, to, upTo, dryRun ?? false, max ?? 10_000);
+        });
+
         api.MapDelete("/scheduled/{queue}/{sequenceNumber:long}", (Broker b, string queue, long sequenceNumber) =>
             b.CancelScheduled(queue, sequenceNumber) ? Results.NoContent() : Results.NotFound());
 

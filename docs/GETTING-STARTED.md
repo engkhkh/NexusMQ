@@ -225,6 +225,7 @@ nexusmq --key change-me doctor
 | Several messages processed at the same time | `MaxConcurrentCalls` (and `PrefetchCount`) on the handler options |
 | Failed messages retried later, not at once | `RetryDelay` on the queue (5 s, 10 s, 20 s …), or `args.AbandonMessageAsync(TimeSpan)` |
 | Find one customer's messages (or why they failed) | `nexusmq search orders "customerId = 'C-17'" --dlq`, or the dashboard's filter box |
+| Send back, move or delete all of those | add `--resend`, `--move --to <queue>` or `--delete --yes` (after `--dry-run`), or the buttons by the search results |
 | Hold deliveries while something is repaired | `nexusmq pause orders --receive`, then `nexusmq resume orders` (or the dashboard's **pause**) |
 
 More examples (sessions, filters, exchanges, an embedded broker inside your own app, settings): `docs/USING-IN-YOUR-PROJECT.md`.

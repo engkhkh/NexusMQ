@@ -57,6 +57,19 @@ public sealed class NexusAdminClient
             .ConfigureAwait(false))["resubmitted"];
 
     /// <summary>
+    /// Resend, move or delete every message of <paramref name="entityPath"/> that <paramref name="filter"/> matches (the search
+    /// language: <c>customerId = 'C-17'</c>, <c>sys.DeadLetterReason = 'PaymentDeclined'</c>, ...). Do a dry run first and pass
+    /// its <see cref="NexusBulkResult.UpTo"/>, so messages that arrive after you looked are left alone. Locked messages are skipped
+    /// by moves and deletes; a refused copy keeps the original. Needs Manage on the entity and on <paramref name="to"/>.
+    /// </summary>
+    public Task<NexusBulkResult> ApplyToMatchingAsync(string entityPath, string filter, NexusBulkAction action, string? to = null,
+        long? upTo = null, bool dryRun = false, int max = 10_000, CancellationToken ct = default) =>
+        _client.SendAsync<NexusBulkResult>(HttpMethod.Post,
+            $"api/messages/bulk/{action.ToString().ToLowerInvariant()}/{NexusClient.Encode(entityPath)}?filter={Uri.EscapeDataString(filter)}"
+            + (to is null ? "" : "&to=" + Uri.EscapeDataString(to)) + (upTo is null ? "" : $"&upTo={upTo}")
+            + $"&dryRun={(dryRun ? "true" : "false")}&max={max}", null, ct);
+
+    /// <summary>
     /// Pause a queue or subscription (adds to what is already paused), e.g. while a downstream system is repaired:
     /// <see cref="NexusPause.Receives"/> keeps accepting messages and delivers none (consumers stay connected and continue on
     /// resume), <see cref="NexusPause.Sends"/> refuses new messages (code "EntityDisabled"). Subscriptions pause receives only.

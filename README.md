@@ -102,7 +102,8 @@ Set `NEXUSMQ_URL` and `NEXUSMQ_KEY` (or pass `--url` / `--key`). Run `nexusmq he
 - **Finding messages:** `nexusmq search orders "customerId = 'C-17'" --dlq`, the dashboard's filter box above the messages, or
   `receiver.SearchMessagesAsync(filter)`: the subscriptions' SQL language over application properties and `sys.DeliveryCount`,
   `sys.State`, `sys.EnqueuedTimeUtc`, `sys.DeadLetterReason`, `sys.Body LIKE '%…%'` and more, without locking anything; pages
-  through large queues and works on followers too.
+  through large queues and works on followers too. Then act on every match: `--resend` (dead letters go back to where they
+  failed), `--move --to review` or `--delete --yes`, after a dry run, also from the dashboard and `ApplyToMatchingAsync`.
 - **Pausing:** stop deliveries, sends or both on a queue (deliveries on a subscription) while something downstream is repaired:
   `nexusmq pause orders --receive --reason "payment outage"`, then `nexusmq resume orders`. Messages keep arriving and wait,
   consumers stay connected and continue at once; an app re-declaring the queue does not resume it. Also in the dashboard

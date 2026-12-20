@@ -159,6 +159,13 @@ if want cli; then
   dotnet "$CLI_DLL" --url http://localhost:5700 receive clisearch --deadletter >/dev/null
   check "search includes dead letters with --dlq" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search clisearch \"customerId = 'C-17'\" --dlq | grep -q '2 match(es). clisearch: searched all 2; clisearch/\$deadletter: searched all 1'"
   check "a bad filter is explained" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search clisearch 'customerId =' 2>&1 | grep -qi 'unexpected end'"
+  cli "${C[@]}" create queue clibulk >/dev/null
+  cli "${C[@]}" create queue clibulk-review >/dev/null
+  for c in A B A A; do cli "${C[@]}" send clibulk "order-$c" --prop customerId=$c >/dev/null; done
+  check "a bulk dry run only counts" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search clibulk \"customerId = 'A'\" --move --to clibulk-review --dry-run | grep -q 'clibulk: 3 match(es) in 4 message(s); would move 3'"
+  check "move every match" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search clibulk \"customerId = 'A'\" --move --to clibulk-review | grep -q 'clibulk: move 3 of 3'"
+  check "delete needs --yes" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search clibulk-review \"customerId = 'A'\" --delete | grep -q 'Add --yes to delete them for good'"
+  check "delete every match with --yes" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search clibulk-review \"customerId = 'A'\" --delete --yes | grep -q 'delete 3 of 3' && dotnet '$CLI_DLL' --url http://localhost:5700 stats --json | python3 -c 'import json,sys; s={x[\"path\"]:x[\"active\"] for x in json.load(sys.stdin)}; assert (s[\"clibulk\"], s[\"clibulk-review\"])==(1,0), s'"
   cli "${C[@]}" create queue cliconsumed >/dev/null
   cli "${C[@]}" send cliconsumed waiting >/dev/null
   check "consumers lists a queue waiting with no consumer" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 consumers | grep -A20 'no consumer' | grep -q 'cliconsumed: 1'"

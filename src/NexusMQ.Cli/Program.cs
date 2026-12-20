@@ -103,6 +103,32 @@ try
             var filter = a.Next() ?? a.Opt("filter") ?? throw new CliException("Give a filter: nexusmq search <entity> \"customerId = 'C-17'\"");
             var max = int.Parse(a.Opt("max") ?? "20");
             var paths = a.Has("dlq") ? new[] { entity, entity.TrimEnd('/') + "/$deadletter" } : [entity];
+            NexusBulkAction? action = a.Has("resend") ? NexusBulkAction.Resend : a.Has("move") ? NexusBulkAction.Move : a.Has("delete") ? NexusBulkAction.Delete : null;
+            if (action is { } act)
+            {
+                // Dry run first (counts and fixes upTo), then act on exactly those messages.
+                var verb = act.ToString().ToLowerInvariant();
+                var to = a.Opt("to");
+                var exit = 0;
+                foreach (var path in paths)
+                {
+                    var dry = await admin.ApplyToMatchingAsync(path, filter, act, to, dryRun: true, ct: cts.Token);
+                    var lockedNote = dry.SkippedLocked > 0 ? $", {dry.SkippedLocked} locked (left alone)" : "";
+                    if (a.Has("dry-run") || dry.Done == 0 || (act == NexusBulkAction.Delete && !a.Has("yes")))
+                    {
+                        if (json) { Out.Json(dry, jsonOut); continue; }
+                        Console.WriteLine($"{path}: {dry.Matched} match(es) in {dry.Scanned:N0} message(s); would {verb} {dry.Done}{lockedNote}{(dry.More ? " (more after these: run again)" : "")}.");
+                        if (act == NexusBulkAction.Delete && !a.Has("dry-run") && dry.Done > 0) Console.WriteLine("  Add --yes to delete them for good.");
+                        continue;
+                    }
+                    var r = await admin.ApplyToMatchingAsync(path, filter, act, to, upTo: dry.UpTo, ct: cts.Token);
+                    if (r.Failed > 0) exit = 1;
+                    if (json) { Out.Json(r, jsonOut); continue; }
+                    Console.WriteLine($"{path}: {verb} {r.Done} of {r.Matched}{(r.SkippedLocked > 0 ? $", {r.SkippedLocked} locked (left alone)" : "")}"
+                        + $"{(r.Failed > 0 ? $", {r.Failed} failed: {r.FirstError}" : "")}{(r.More ? " (more may match: run again)" : "")}.");
+                }
+                return exit;
+            }
             var all = new List<NexusReceivedMessage>();
             var notes = new List<string>();
             foreach (var path in paths)

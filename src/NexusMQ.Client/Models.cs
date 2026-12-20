@@ -93,6 +93,36 @@ public sealed class NexusReceivedMessage
 }
 
 /// <summary>What a full queue or subscription does with a new message (RabbitMQ's <c>x-overflow</c>).</summary>
+/// <summary>What to do with the messages a filter matches (<see cref="NexusAdminClient.ApplyToMatchingAsync"/>).</summary>
+public enum NexusBulkAction
+{
+    /// <summary>Send a copy to <c>to</c> or the same entity; from a dead-letter queue, move back to where they failed.</summary>
+    Resend,
+    /// <summary>Move to <c>to</c> (dead letters: back to where they failed by default); the originals are removed.</summary>
+    Move,
+    /// <summary>Delete for good.</summary>
+    Delete
+}
+
+/// <summary>The outcome of a bulk action, or of its dry run.</summary>
+public sealed class NexusBulkResult
+{
+    public NexusBulkAction Action { get; init; }
+    public bool DryRun { get; init; }
+    public int Matched { get; init; }
+    /// <summary>Done, or for a dry run: would be done.</summary>
+    public int Done { get; init; }
+    public int SkippedLocked { get; init; }
+    /// <summary>Refused by the destination (full, paused, duplicate, no route); those originals are kept.</summary>
+    public int Failed { get; init; }
+    public string? FirstError { get; init; }
+    public int Scanned { get; init; }
+    /// <summary>The highest matched sequence number: pass it as upTo to act on exactly what a dry run counted.</summary>
+    public long? UpTo { get; init; }
+    /// <summary>More messages may match (max or the scan limit was reached): run again.</summary>
+    public bool More { get; init; }
+}
+
 /// <summary>A page of <see cref="NexusReceiver.SearchMessagesAsync"/> results.</summary>
 public sealed class NexusSearchResult
 {

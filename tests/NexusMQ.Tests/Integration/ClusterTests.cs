@@ -674,6 +674,31 @@ public sealed class ClusterTests : IDisposable
     }
 
     [Fact]
+    public async Task A_bulk_move_is_kept_by_the_next_leader()
+    {
+        using var client = new NexusClient(AllUrls, "master");
+        await client.Admin.CreateQueueAsync("bulk-src");
+        await client.Admin.CreateQueueAsync("bulk-dst");
+        await client.CreateSender("bulk-src").SendMessagesAsync(Enumerable.Range(0, 20).Select(i =>
+            new NexusMessage($"b{i}") { ApplicationProperties = { ["odd"] = (i % 2).ToString() } }));
+        var r = await client.Admin.ApplyToMatchingAsync("bulk-src", "odd = '1'", NexusBulkAction.Move, to: "bulk-dst");
+        Assert.Equal(10, r.Done);
+
+        Kill(await LeaderId());
+        await LeaderId();
+        IReadOnlyList<NexusEntityStats>? stats = null;
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (stats is null && DateTime.UtcNow < until)
+        {
+            try { stats = await client.Admin.GetStatsAsync(); }
+            catch (NexusClientException) { await Task.Delay(200); }
+        }
+        Assert.Equal((10, 10), (stats!.Single(s => s.Path == "bulk-src").Active, stats!.Single(s => s.Path == "bulk-dst").Active));
+        var moved = await client.CreateReceiver("bulk-dst").SearchMessagesAsync("odd = '1'");
+        Assert.Equal(10, moved.Messages.Count);
+    }
+
+    [Fact]
     public async Task Restarted_node_catches_up()
     {
         var leader = await LeaderId();

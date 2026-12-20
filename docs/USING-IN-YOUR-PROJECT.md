@@ -189,6 +189,12 @@ var page = await client.CreateReceiver("orders").SearchMessagesAsync("customerId
 await foreach (var m in client.CreateReceiver("orders/$deadletter").SearchAllMessagesAsync("sys.Body LIKE '%timeout%'"))
     Console.WriteLine($"#{m.SequenceNumber} {m.DeadLetterReason}");
 
+// Act on every match: dry run first, then pass its UpTo so messages arriving meanwhile are left alone. Needs Manage.
+// Dead letters go back to where they failed by default; Move needs a destination otherwise; locked messages are skipped.
+var dry = await client.Admin.ApplyToMatchingAsync("orders/$deadletter", "sys.DeadLetterReason = 'PaymentDeclined'", NexusBulkAction.Resend, dryRun: true);
+var done = await client.Admin.ApplyToMatchingAsync("orders/$deadletter", "sys.DeadLetterReason = 'PaymentDeclined'", NexusBulkAction.Resend, upTo: dry.UpTo);
+// CLI: nexusmq search orders "customerId = 'C-17'" --move --to review   |   ... --delete --yes   |   ... --dry-run
+
 // Pause a queue while something it depends on is repaired: messages keep arriving and wait, consumers stay connected and
 // continue when it is resumed. Re-declaring the queue at start-up does not resume it. Needs Manage; shown in stats and the doctor.
 await client.Admin.PauseAsync("orders", NexusPause.Receives, "payment provider outage");

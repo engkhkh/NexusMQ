@@ -108,6 +108,11 @@
         <input id="searchFilter" dir="ltr" style="width:60%" placeholder="Filter, e.g. customerId = 'C-17' or sys.DeliveryCount > 2">
         <button type="submit">search</button> <button type="button" class="ghost" onclick="$('searchFilter').value=''; peek(currentPath)">clear</button>
         <span id="searchNote" class="muted"></span>
+        <span id="bulkBox" style="display:none">
+          <button type="button" class="ghost" onclick="bulk('resend')">resend matches</button>
+          <button type="button" class="ghost" onclick="bulk('move')">move matches</button>
+          <button type="button" class="ghost" onclick="bulk('delete')">delete matches</button>
+        </span>
       </form>
       <div id="dlGroupsBox" style="display:none">
         <p style="color:var(--muted);margin:4px 0">Dead letters grouped by reason and error (ids and numbers ignored). A group action only touches the messages counted here.</p>
@@ -247,7 +252,13 @@ const AR = {
   'Key created': 'تم إنشاء المفتاح', 'Key deleted': 'تم حذف المفتاح',
   'Purge all messages in {0}?': 'حذف كل الرسائل في {0}؟',
   "Filter, e.g. customerId = 'C-17' or sys.DeliveryCount > 2": "فلتر، مثلاً customerId = 'C-17' أو sys.DeliveryCount > 2",
-  'search': 'بحث', 'clear': 'مسح', 'No message matches.': 'لا توجد رسالة مطابقة.',
+  'search': 'بحث', 'clear': 'مسح',
+  'resend matches': 'إعادة النتائج', 'move matches': 'نقل النتائج', 'delete matches': 'حذف النتائج',
+  'Move the matches to (empty = where they failed):': 'نقل النتائج إلى (فارغ = حيث فشلت):', 'Move the matches to:': 'نقل النتائج إلى:',
+  'Nothing to do: {0} match(es), {1} locked': 'لا شيء للتنفيذ: {0} نتيجة، {1} مقفلة',
+  'Move {0} message(s) to {1}': 'نقل {0} رسالة إلى {1}', 'Send a copy of {0} message(s) to {1}': 'إرسال نسخة من {0} رسالة إلى {1}',
+  'More may match after these: run it again afterwards.': 'قد توجد نتائج أخرى بعد هذه: كرّر العملية بعدها.',
+  'Done: {0} of {1}': 'تم: {0} من {1}', 'No message matches.': 'لا توجد رسالة مطابقة.',
   '{0} match(es) in {1} message(s)': '{0} نتيجة من {1} رسالة',
   '{0} match(es) in the first {1} message(s); there may be more': '{0} نتيجة في أول {1} رسالة؛ قد يوجد المزيد',
   'paused: sends': 'موقوف: الإرسال', 'paused: receives': 'موقوف: الاستلام', 'paused: sends and receives': 'موقوف: الإرسال والاستلام',
@@ -466,7 +477,7 @@ async function peek(path) {
     currentPath = path;
     if ($('searchFilter').value.trim()) return await search();
     currentMsgs = await call('GET', `/api/peek/${enc(path)}?max=100${serving ? '' : '&stale=true'}`);
-    $('searchNote').textContent = '';
+    $('searchNote').textContent = ''; $('bulkBox').style.display = 'none';
     await renderMsgs(path);
   } catch (e) { toast(e.message, true); }
 }
@@ -480,7 +491,30 @@ async function search() {
     $('searchNote').textContent = r.nextFromSequence == null
       ? t('{0} match(es) in {1} message(s)', r.messages.length, r.scanned.toLocaleString(LOCALE))
       : t('{0} match(es) in the first {1} message(s); there may be more', r.messages.length, r.scanned.toLocaleString(LOCALE));
+    $('bulkBox').style.display = serving && r.messages.length ? '' : 'none';
     await renderMsgs(currentPath);
+  } catch (e) { toast(e.message, true); }
+}
+// Act on every message the current filter matches: a dry run counts first, then only those messages are touched (upTo).
+async function bulk(action) {
+  const filter = $('searchFilter').value.trim(), isDlq = currentPath.endsWith('/$deadletter');
+  if (!filter) return;
+  let to = '';
+  if (action === 'move') {
+    to = prompt(t(isDlq ? 'Move the matches to (empty = where they failed):' : 'Move the matches to:'), '');
+    if (to === null || (!to && !isDlq)) return;
+  }
+  const base = `/api/messages/bulk/${action}/${enc(currentPath)}?filter=${encodeURIComponent(filter)}${to ? '&to=' + encodeURIComponent(to) : ''}`;
+  try {
+    const dry = await call('POST', base + '&dryRun=true');
+    if (!dry.done) { toast(t('Nothing to do: {0} match(es), {1} locked', dry.matched, dry.skippedLocked)); return; }
+    const what = action === 'delete' ? t('Delete {0} message(s) for good', dry.done)
+      : action === 'move' ? t('Move {0} message(s) to {1}', dry.done, to || t('where they failed'))
+      : isDlq && !to ? t('Send {0} message(s) back to {1}', dry.done, t('where they failed')) : t('Send a copy of {0} message(s) to {1}', dry.done, to || currentPath);
+    if (!confirm(`${what}?\n\n${filter}${dry.skippedLocked ? '\n\n' + t('{0} locked message(s) will be skipped.', dry.skippedLocked) : ''}${dry.more ? '\n\n' + t('More may match after these: run it again afterwards.') : ''}`)) return;
+    const r = await call('POST', `${base}&upTo=${dry.upTo}`);
+    toast(t('Done: {0} of {1}', r.done, r.matched) + (r.failed ? t(', {0} failed: {1}', r.failed, r.firstError) : ''), r.failed > 0);
+    search(); refresh();
   } catch (e) { toast(e.message, true); }
 }
 async function renderMsgs(path) {
