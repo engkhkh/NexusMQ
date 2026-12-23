@@ -8,7 +8,19 @@ public enum BulkAction
     /// <summary>Move to another entity (or, from a dead-letter queue, back to where it failed): the original is removed.</summary>
     Move,
     /// <summary>Delete for good.</summary>
-    Delete
+    Delete,
+    /// <summary>Move scheduled messages to another time (only scheduled ones match); in the past = deliver now.</summary>
+    Reschedule
+}
+
+/// <summary>An entity's scheduled messages, by due time.</summary>
+public sealed class ScheduledOverview
+{
+    public int Count { get; init; }
+    public DateTimeOffset? NextUtc { get; init; }
+    public DateTimeOffset? LastUtc { get; init; }
+    /// <summary>The first ones by due time (then sequence number).</summary>
+    public required List<BrokerMessage> Messages { get; init; }
 }
 
 /// <summary>The outcome of <see cref="Broker.ApplyToMatching"/>.</summary>
@@ -35,17 +47,54 @@ public sealed class BulkResult
 public sealed partial class Broker
 {
     public const int MaxBulkMessages = 100_000;
+    private static readonly TimeSpan MaxScheduleAhead = TimeSpan.FromDays(3653);
+
+    private void ValidateScheduleTime(DateTimeOffset at)
+    {
+        if (at > _time.GetUtcNow() + MaxScheduleAhead)
+            throw new NexusException(NexusErrorCode.BadRequest, "A message can be scheduled at most 10 years ahead.");
+    }
+
+    /// <summary>Move one scheduled message to <paramref name="at"/> (in the past or now: deliver it now).</summary>
+    public BrokerMessage Reschedule(string path, long sequenceNumber, DateTimeOffset at)
+    {
+        ValidateScheduleTime(at);
+        return GetEntity(path).Reschedule(sequenceNumber, at, _time.GetUtcNow());
+    }
+
+    /// <summary>The entity's scheduled messages by due time: count, next and last due time, and the first <paramref name="max"/>.</summary>
+    public ScheduledOverview GetScheduled(string path, int max = 100)
+    {
+        if (max is < 1 or > 1000) throw new NexusException(NexusErrorCode.BadRequest, "max must be 1 to 1000.");
+        return GetEntity(path).GetScheduled(max);
+    }
 
     /// <summary>
     /// Resend, move or delete every message of <paramref name="path"/> that <paramref name="filter"/> matches (the search
     /// language, e.g. <c>customerId = 'C-17'</c>), up to sequence number <paramref name="upTo"/> so that messages arriving after
     /// you looked are left alone. Locked messages are skipped for moves and deletes; a refused copy keeps the original.
     /// <paramref name="dryRun"/> only counts. Each message goes through the normal write path, so in a cluster it is replicated.
+    /// A reschedule acts on scheduled matches only, moving them to <paramref name="rescheduleAt"/> or by <paramref name="shiftBy"/>
+    /// (negative = earlier; a time that has passed delivers them now).
     /// </summary>
     public BulkResult ApplyToMatching(string path, string filter, BulkAction action, string? to = null, long? upTo = null,
-        bool dryRun = false, int max = 10_000)
+        bool dryRun = false, int max = 10_000, DateTimeOffset? rescheduleAt = null, TimeSpan? shiftBy = null)
     {
-        if (!Enum.IsDefined(action)) throw new NexusException(NexusErrorCode.BadRequest, "action must be resend, move or delete.");
+        if (!Enum.IsDefined(action)) throw new NexusException(NexusErrorCode.BadRequest, "action must be resend, move, delete or reschedule.");
+        if (action == BulkAction.Reschedule)
+        {
+            if (string.IsNullOrWhiteSpace(filter))
+                throw new NexusException(NexusErrorCode.BadRequest, "A filter is needed, e.g. customerId = 'C-17' (or sys.State = 'Scheduled' for all).");
+            if (rescheduleAt.HasValue == shiftBy.HasValue)
+                throw new NexusException(NexusErrorCode.BadRequest, "Give a new time (at) or a shift, not both.");
+            if (to is not null) throw new NexusException(NexusErrorCode.BadRequest, "A reschedule has no destination.");
+            if (rescheduleAt is { } at) ValidateScheduleTime(at);
+            if (shiftBy is { } sh && sh.Duration() > MaxScheduleAhead)
+                throw new NexusException(NexusErrorCode.BadRequest, "The shift can be at most 10 years.");
+            filter = $"({filter}) AND sys.State = 'Scheduled'"; // only scheduled messages can be rescheduled
+        }
+        else if (rescheduleAt is not null || shiftBy is not null)
+            throw new NexusException(NexusErrorCode.BadRequest, "A new time or shift only goes with reschedule.");
         if (max is < 1 or > MaxBulkMessages) throw new NexusException(NexusErrorCode.BadRequest, $"max must be 1 to {MaxBulkMessages:N0}.");
         var source = GetEntity(path);
         to = string.IsNullOrWhiteSpace(to) ? null : to.Trim('/');
@@ -94,6 +143,13 @@ public sealed partial class Broker
                 {
                     case BulkAction.Delete:
                         if (source.DeleteMessage(m.SequenceNumber)) done++;
+                        break;
+                    case BulkAction.Reschedule:
+                        var current = m.ScheduledEnqueueTimeUtc ?? _time.GetUtcNow();
+                        var target = rescheduleAt ?? current + shiftBy!.Value;
+                        ValidateScheduleTime(target);
+                        source.Reschedule(m.SequenceNumber, target, _time.GetUtcNow());
+                        done++;
                         break;
                     case BulkAction.Move:
                         if (ResendMessage(source.Path, m.SequenceNumber, to, removeOriginal: true) > 0) done++;

@@ -699,6 +699,29 @@ public sealed class ClusterTests : IDisposable
     }
 
     [Fact]
+    public async Task A_rescheduled_message_keeps_its_new_time_on_the_next_leader()
+    {
+        using var client = new NexusClient(AllUrls, "master");
+        await client.Admin.CreateQueueAsync("later");
+        var sender = client.CreateSender("later");
+        var seq = await sender.ScheduleMessageAsync(new NexusMessage("r"), DateTimeOffset.UtcNow.AddMinutes(10));
+        var at = DateTimeOffset.UtcNow.AddHours(5);
+        await sender.RescheduleMessageAsync(seq, at);
+
+        Kill(await LeaderId());
+        await LeaderId();
+        NexusScheduledOverview? o = null;
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (o is null && DateTime.UtcNow < until)
+        {
+            try { o = await sender.GetScheduledMessagesAsync(); }
+            catch (NexusClientException) { await Task.Delay(200); }
+        }
+        Assert.Equal(1, o!.Count);
+        Assert.Equal(at, o.NextUtc!.Value, TimeSpan.FromMilliseconds(1));
+    }
+
+    [Fact]
     public async Task Restarted_node_catches_up()
     {
         var leader = await LeaderId();

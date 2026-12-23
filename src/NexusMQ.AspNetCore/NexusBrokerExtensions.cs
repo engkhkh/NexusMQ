@@ -453,17 +453,28 @@ public static class NexusBrokerExtensions
 
         // Act on every message a search filter matches: POST /messages/bulk/{resend|move|delete}/{path}?filter=...
         // [&to=destination] [&upTo=highest sequence number to touch] [&dryRun=true] [&max=10000]. Manage on the entity (and on to).
+        // Reschedule: &at=<ISO time> or &shiftSeconds=<+/- seconds>; only scheduled matches are touched.
         api.MapPost("/messages/bulk/{action}/{**path}", (Broker b, NexusAuthorizer a, HttpContext h, string action, string path,
-            string? filter, string? to, long? upTo, bool? dryRun, int? max) =>
+            string? filter, string? to, long? upTo, bool? dryRun, int? max, DateTimeOffset? at, double? shiftSeconds) =>
         {
             var kind = action.ToLowerInvariant() switch
             {
-                "resend" => BulkAction.Resend, "move" => BulkAction.Move, "delete" => BulkAction.Delete,
-                _ => throw new NexusException(NexusErrorCode.BadRequest, $"Unknown action '{action}'. Use resend, move or delete.")
+                "resend" => BulkAction.Resend, "move" => BulkAction.Move, "delete" => BulkAction.Delete, "reschedule" => BulkAction.Reschedule,
+                _ => throw new NexusException(NexusErrorCode.BadRequest, $"Unknown action '{action}'. Use resend, move, delete or reschedule.")
             };
             if (!string.IsNullOrEmpty(to)) a.Demand(a.Authenticate(NexusAuthorizer.PresentedKey(h)), NexusRights.Manage, to);
-            return b.ApplyToMatching(path, filter ?? "", kind, to, upTo, dryRun ?? false, max ?? 10_000);
+            return b.ApplyToMatching(path, filter ?? "", kind, to, upTo, dryRun ?? false, max ?? 10_000,
+                at, shiftSeconds is { } s ? TimeSpan.FromSeconds(s) : null);
         });
+
+        // Scheduled messages by due time (Listen, like peek), and moving one to another time (Send, like cancelling it).
+        api.MapGet("/scheduled/list/{**path}", (Broker b, string path, int? max) =>
+        {
+            var o = b.GetScheduled(path, max ?? 100);
+            return new { count = o.Count, nextUtc = o.NextUtc, lastUtc = o.LastUtc, messages = o.Messages.Select(m => MessageResponse.From(m)).ToList() };
+        });
+        api.MapPost("/scheduled/reschedule/{**path}", (Broker b, string path, long seq, DateTimeOffset at) =>
+            MessageResponse.From(b.Reschedule(path, seq, at)));
 
         api.MapDelete("/scheduled/{queue}/{sequenceNumber:long}", (Broker b, string queue, long sequenceNumber) =>
             b.CancelScheduled(queue, sequenceNumber) ? Results.NoContent() : Results.NotFound());

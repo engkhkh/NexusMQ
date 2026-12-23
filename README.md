@@ -104,6 +104,9 @@ Set `NEXUSMQ_URL` and `NEXUSMQ_KEY` (or pass `--url` / `--key`). Run `nexusmq he
   `sys.State`, `sys.EnqueuedTimeUtc`, `sys.DeadLetterReason`, `sys.Body LIKE '%…%'` and more, without locking anything; pages
   through large queues and works on followers too. Then act on every match: `--resend` (dead letters go back to where they
   failed), `--move --to review` or `--delete --yes`, after a dry run, also from the dashboard and `ApplyToMatchingAsync`.
+- **Scheduled messages:** `nexusmq scheduled reminders` lists what is coming by due time; `reschedule <seq> --in 2h | --at
+  <time> | --now` and `cancel <seq>`, or move every match: `nexusmq search reminders "tenant = 'acme'" --reschedule --shift -30m`.
+  In the dashboard, click the Scheduled count. Client `GetScheduledMessagesAsync`, `RescheduleMessageAsync`, `RescheduleMatchingAsync`.
 - **Pausing:** stop deliveries, sends or both on a queue (deliveries on a subscription) while something downstream is repaired:
   `nexusmq pause orders --receive --reason "payment outage"`, then `nexusmq resume orders`. Messages keep arriving and wait,
   consumers stay connected and continue at once; an app re-declaring the queue does not resume it. Also in the dashboard

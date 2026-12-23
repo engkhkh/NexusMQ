@@ -34,6 +34,21 @@ public sealed class NexusSender
     public Task CancelScheduledMessageAsync(long sequenceNumber, CancellationToken ct = default) =>
         _client.SendAsync<bool>(HttpMethod.Delete, $"api/scheduled/{Uri.EscapeDataString(EntityPath)}/{sequenceNumber}", null, ct);
 
+    /// <summary>
+    /// What is scheduled on this queue (or subscription), by due time: how many, the next and last due time, and the first
+    /// <paramref name="maxMessages"/> (1–1000). Needs Listen.
+    /// </summary>
+    public Task<NexusScheduledOverview> GetScheduledMessagesAsync(int maxMessages = 100, CancellationToken ct = default) =>
+        _client.SendAsync<NexusScheduledOverview>(HttpMethod.Get, $"api/scheduled/list/{NexusClient.Encode(EntityPath)}?max={maxMessages}", null, ct);
+
+    /// <summary>
+    /// Move a scheduled message to another time; a time that has passed (or now) delivers it at once. Its time-to-live counts
+    /// from the new time. Needs Send, like cancelling it. Fails with BadRequest if the message is no longer scheduled.
+    /// </summary>
+    public Task<NexusReceivedMessage> RescheduleMessageAsync(long sequenceNumber, DateTimeOffset enqueueTime, CancellationToken ct = default) =>
+        _client.SendAsync<NexusReceivedMessage>(HttpMethod.Post,
+            $"api/scheduled/reschedule/{NexusClient.Encode(EntityPath)}?seq={sequenceNumber}&at={Uri.EscapeDataString(enqueueTime.ToString("O"))}", null, ct);
+
     private async Task<NexusSendResult> SendMessagesAsync(IEnumerable<NexusMessage> messages, string? routingKey, CancellationToken ct)
     {
         var list = messages as IReadOnlyList<NexusMessage> ?? messages.ToList();

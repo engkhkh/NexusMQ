@@ -746,6 +746,28 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   with a late arrival, quotes and `&` in the filter, audit, rights on the entity and on the destination); a cluster whose next
   leader keeps a bulk move; CLI regression. 406 tests.
 
+## Scheduled messages (Phase 37, 1.36)
+- `MessageEntity.GetScheduled(max)` / `Broker.GetScheduled(path, max)`: the scheduled messages by due time (then sequence
+  number), with the count and the next and last due time. `Reschedule(seq, at)`: a new due time; the message's expiry moves with
+  it (time-to-live counts from the scheduled time); a time that has passed makes it deliverable at once and wakes waiting
+  receivers. Not scheduled → 400 saying what it is; gone → 404; more than 10 years ahead → 400. Stored like any change, so it
+  survives restarts and leader changes.
+- Bulk: `BulkAction.Reschedule` with `rescheduleAt` or `shiftBy` (negative = earlier) on `ApplyToMatching`; only scheduled
+  messages match (the filter is ANDed with `sys.State = 'Scheduled'`), with the same dry run, `upTo` and `max` as the other bulk
+  actions. Cancelling every match is the existing bulk delete.
+- HTTP `GET /api/scheduled/list/{**path}?max=` (Listen, like peek), `POST /api/scheduled/reschedule/{**path}?seq=&at=` (Send, like
+  cancelling), `POST /api/messages/bulk/reschedule/{**path}?filter=&at=|shiftSeconds=` (Manage). Client
+  `sender.GetScheduledMessagesAsync`, `sender.RescheduleMessageAsync`, `Admin.RescheduleMatchingAsync`. CLI `nexusmq scheduled
+  <entity>` (by due time, local times), `scheduled <entity> cancel <seq>`, `scheduled <entity> reschedule <seq> --at <time> |
+  --in 2h | --now` (`--at` is local unless it says Z or +03:00), `search ... --reschedule --at|--in|--shift -30m|--now`.
+  Dashboard: the Scheduled count opens a scheduled view (due time and "in 2 h", **deliver now**, **reschedule** with `+2h`, `-30m`,
+  a date or `now`, **cancel**) and **reschedule matches** by the search results, in both languages.
+- Tests: order by due time, reschedule later (held back, expiry moved), to now (delivered, waiting receiver woken), not scheduled
+  / gone / too far, restart, bulk by shift and to a time (active messages with the same properties untouched, a shift into the
+  past delivers), bulk validation (sabotage: expiry not moved, no wake-up, not stored, non-scheduled matched); over HTTP on a
+  subscription, deliver now, bulk shift, rights (Listen lists, Send reschedules one, bulk needs Manage); a cluster whose next
+  leader keeps the new time; CLI regression. 416 tests.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -804,6 +826,9 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   dead-letter details, size, body) in the API, client, CLI and dashboard, also on followers; pages through large entities.
 - **Phase 36 (done)**: acting on search results: resend, move or delete every match (dead letters back to where they failed),
   with a dry run and `upTo`, in the API, client, CLI and dashboard.
-- **Phase 37 (next)**: scheduled messages: list what is coming and when, cancel or reschedule one or every match of a filter,
-  in the API, CLI and dashboard (a "Scheduled" view per entity).
+- **Phase 37 (done)**: scheduled messages: by due time, cancel and reschedule one or every match (to a time or by a shift), in
+  the API, client, CLI and dashboard.
+- **Phase 38 (next)**: webhook delivery: a queue or subscription pushes each message to an HTTP endpoint (signed with HMAC),
+  with retries and back-off, dead-lettering after the last try, and status in the API, CLI, dashboard and metrics, so services
+  without a NexusMQ client can consume.
 - **Later**: a published benchmark on proper hardware.

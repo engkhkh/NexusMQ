@@ -101,7 +101,18 @@ public enum NexusBulkAction
     /// <summary>Move to <c>to</c> (dead letters: back to where they failed by default); the originals are removed.</summary>
     Move,
     /// <summary>Delete for good.</summary>
-    Delete
+    Delete,
+    /// <summary>Move scheduled matches to another time: use <see cref="NexusAdminClient.RescheduleMatchingAsync"/>.</summary>
+    Reschedule
+}
+
+/// <summary>An entity's scheduled messages by due time (<see cref="NexusSender.GetScheduledMessagesAsync"/>).</summary>
+public sealed class NexusScheduledOverview
+{
+    public int Count { get; init; }
+    public DateTimeOffset? NextUtc { get; init; }
+    public DateTimeOffset? LastUtc { get; init; }
+    public List<NexusReceivedMessage> Messages { get; init; } = [];
 }
 
 /// <summary>The outcome of a bulk action, or of its dry run.</summary>

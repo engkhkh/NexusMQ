@@ -103,7 +103,7 @@
       <table><thead><tr><th>Exchange</th><th>Type</th><th>Bindings (key → destination)</th></tr></thead><tbody id="exchanges"></tbody></table>
     </section>
     <section>
-      <h2>Messages <span id="peekPath" class="tag"></span> <button class="ghost" id="peekReload" style="display:none" onclick="peek(currentPath)">reload</button></h2>
+      <h2>Messages <span id="peekPath" class="tag"></span> <button class="ghost" id="peekReload" style="display:none" onclick="reloadView()">reload</button></h2>
       <form id="searchBox" style="display:none;margin:4px 0" onsubmit="event.preventDefault(); search()">
         <input id="searchFilter" dir="ltr" style="width:60%" placeholder="Filter, e.g. customerId = 'C-17' or sys.DeliveryCount > 2">
         <button type="submit">search</button> <button type="button" class="ghost" onclick="$('searchFilter').value=''; peek(currentPath)">clear</button>
@@ -112,6 +112,7 @@
           <button type="button" class="ghost" onclick="bulk('resend')">resend matches</button>
           <button type="button" class="ghost" onclick="bulk('move')">move matches</button>
           <button type="button" class="ghost" onclick="bulk('delete')">delete matches</button>
+          <button type="button" class="ghost" onclick="bulk('reschedule')">reschedule matches</button>
         </span>
       </form>
       <div id="dlGroupsBox" style="display:none">
@@ -253,6 +254,14 @@ const AR = {
   'Purge all messages in {0}?': 'حذف كل الرسائل في {0}؟',
   "Filter, e.g. customerId = 'C-17' or sys.DeliveryCount > 2": "فلتر، مثلاً customerId = 'C-17' أو sys.DeliveryCount > 2",
   'search': 'بحث', 'clear': 'مسح',
+  'reschedule matches': 'إعادة جدولة النتائج', 'Show what is scheduled, by due time': 'عرض الرسائل المجدولة حسب موعدها',
+  'now': 'الآن', 'in {0}': 'بعد {0}', 'Not a time: {0}': 'ليس وقتاً: {0}', 'deliver now': 'سلّم الآن', 'reschedule': 'إعادة جدولة',
+  'cancel': 'إلغاء', 'Nothing is scheduled.': 'لا توجد رسائل مجدولة.', '{0} scheduled; next {1}, last {2}': '{0} مجدولة؛ الأقرب {1}، الأبعد {2}',
+  'New time for message {0} (now due {1}): +2h, -30m, a date and time, or now': 'موعد جديد للرسالة {0} (موعدها الآن {1}): ‎+2h أو ‎-30m أو تاريخ ووقت أو now',
+  'Message {0} is now due {1}': 'موعد الرسالة {0} الآن {1}', 'Message {0} is deliverable now': 'الرسالة {0} جاهزة للتسليم الآن',
+  'Cancel scheduled message {0}? It is deleted.': 'إلغاء الرسالة المجدولة {0}؟ سيتم حذفها.', 'Cancelled {0}': 'أُلغيت {0}',
+  'Move the scheduled matches: +2h, -30m (by how much), a date and time, or now': 'تحريك النتائج المجدولة: ‎+2h أو ‎-30m (بمقدار) أو تاريخ ووقت أو now',
+  'Reschedule {0} message(s) to {1}': 'إعادة جدولة {0} رسالة إلى {1}', 'Move {0} scheduled message(s) by {1}': 'تحريك {0} رسالة مجدولة بمقدار {1}',
   'resend matches': 'إعادة النتائج', 'move matches': 'نقل النتائج', 'delete matches': 'حذف النتائج',
   'Move the matches to (empty = where they failed):': 'نقل النتائج إلى (فارغ = حيث فشلت):', 'Move the matches to:': 'نقل النتائج إلى:',
   'Nothing to do: {0} match(es), {1} locked': 'لا شيء للتنفيذ: {0} نتيجة، {1} مقفلة',
@@ -444,7 +453,7 @@ async function refresh() {
     const consCell = s => { if (stale || !cons) return dash; const n = consOf(s);
       return n === null ? '–' : n === 0 && s.active > 0 ? `<span class="dl" title="${t('Messages wait and nobody consumes them')}">0</span>` : String(n); };
     $('stats').innerHTML = stats.map(s => `<tr><td class="path"><bdi>${s.path.split('/').map(esc).join('/<wbr>')}</bdi>${pausedTag(s)}</td><td><span class="tag">${t(s.kind)}</span></td>
-      <td class="num">${s.active}${s.retrying ? ` <span class="muted" title="${t('{0} failed message(s) waiting to retry', s.retrying)}">+${s.retrying}↻</span>` : ''}</td><td class="num">${stale ? dash : s.locked}</td><td class="num">${s.scheduled}</td><td class="num">${s.deferred}</td>
+      <td class="num">${s.active}${s.retrying ? ` <span class="muted" title="${t('{0} failed message(s) waiting to retry', s.retrying)}">+${s.retrying}↻</span>` : ''}</td><td class="num">${stale ? dash : s.locked}</td><td class="num">${s.scheduled ? `<a href="#" data-path="${esc(s.path)}" onclick="event.preventDefault(); scheduledView(this.dataset.path)" title="${t('Show what is scheduled, by due time')}">${s.scheduled}</a>` : 0}</td><td class="num">${s.deferred}</td>
       <td class="num ${s.deadLetter ? 'dl' : ''}">${s.deadLetter}</td><td class="num">${stale ? dash : s.lockedSessions}</td><td class="num">${consCell(s)}</td><td class="num">${stale ? dash : fullCell(s)}</td><td class="num">${stale ? dash : rate(s, 'in')}</td><td class="num">${stale ? dash : rate(s, 'out')}</td><td class="num">${stale ? dash : s.totalEnqueued}</td>
       <td class="actions"><button class="ghost" data-path="${esc(s.path)}" onclick="peek(this.dataset.path)">${t('peek')}</button> <button class="ghost" data-path="${esc(s.path)}/$deadletter" onclick="peek(this.dataset.path)">${t('DLQ')}</button>
       ${stale ? '' : `<button class="ghost" data-path="${esc(s.path)}" onclick="resubmit(this.dataset.path)">${t('resubmit DLQ')}</button> <button class="ghost" data-path="${esc(s.path)}" onclick="purge(this.dataset.path)">${t('purge')}</button> ${pauseButton(s)}`}</td></tr>`).join('')
@@ -471,7 +480,72 @@ function showStale(contact) {
 }
 function decode(b64) { try { return new TextDecoder().decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0))); } catch { return b64; } }
 let currentPath = null, currentMsgs = [];
+let viewMode = 'peek';
+function reloadView() { return viewMode === 'scheduled' ? scheduledView(currentPath) : peek(currentPath); }
+function inTime(time) { const s = (new Date(time) - Date.now()) / 1000; return s <= 0 ? t('now') : t('in {0}', duration(s)); }
+// "+2h", "-30m", "45m", "1d" → seconds (sign optional); null when it is not one.
+function parseShift(text) {
+  const m = /^\s*([+-]?)(\d+(?:\.\d+)?)\s*(s|m|h|d)\s*$/i.exec(text || '');
+  return m ? (m[1] === '-' ? -1 : 1) * parseFloat(m[2]) * { s: 1, m: 60, h: 3600, d: 86400 }[m[3].toLowerCase()] : null;
+}
+// Ask for a new time: a shift like +2h / -30m, a date and time (local), or "now". Returns {at} or {shiftSeconds}, or null.
+function askWhen(question) {
+  const answer = prompt(question, '+1h');
+  if (answer === null || !answer.trim()) return null;
+  if (answer.trim().toLowerCase() === 'now' || answer.trim() === t('now')) return { at: new Date().toISOString() };
+  const shift = parseShift(answer);
+  if (shift !== null) return { shiftSeconds: shift };
+  const d = new Date(answer.trim());
+  if (isNaN(d)) { toast(t('Not a time: {0}', answer), true); return null; }
+  return { at: d.toISOString() };
+}
+
+// Scheduled messages by due time, with deliver now / reschedule / cancel.
+async function scheduledView(path) {
+  try {
+    if (path !== currentPath) $('searchFilter').value = '';
+    currentPath = path; viewMode = 'scheduled';
+    const o = await call('GET', `/api/scheduled/list/${enc(path)}?max=100`);
+    currentMsgs = o.messages;
+    $('peekPath').textContent = `${path} · ${t('Scheduled')}`; $('peekReload').style.display = ''; $('searchBox').style.display = 'none';
+    $('msgDetail').style.display = 'none'; $('dlGroupsBox').style.display = 'none';
+    $('msgs').innerHTML = currentMsgs.map((m, i) => `<tr>
+      <td>${m.sequenceNumber}</td><td>${m.subject ? `<bdi>${esc(m.subject)}</bdi>` : ''}</td>
+      <td><span class="tag">${t('Scheduled')}</span> <span title="${esc(dateTime(m.scheduledEnqueueTimeUtc))}">${inTime(m.scheduledEnqueueTimeUtc)}</span></td>
+      <td class="num">${m.deliveryCount}</td><td class="muted">${esc(dateTime(m.scheduledEnqueueTimeUtc))}</td>
+      <td dir="ltr" style="max-width:260px;overflow:hidden;text-overflow:ellipsis">${esc(decode(m.bodyBase64).slice(0, 80))}</td>
+      <td class="actions"><button class="ghost" onclick="showMsg(${i})">${t('view')}</button>${serving ? `
+        <button class="ghost" onclick="reschedule(${m.sequenceNumber}, 'now')">${t('deliver now')}</button>
+        <button class="ghost" onclick="reschedule(${m.sequenceNumber})">${t('reschedule')}</button>
+        <button class="ghost" onclick="cancelScheduled(${m.sequenceNumber})">${t('cancel')}</button>` : ''}</td></tr>`).join('')
+      || `<tr><td colspan="7" class="muted">${t('Nothing is scheduled.')}</td></tr>`;
+    $('searchNote').textContent = '';
+    if (o.count) toast(t('{0} scheduled; next {1}, last {2}', o.count, inTime(o.nextUtc), inTime(o.lastUtc)));
+  } catch (e) { toast(e.message, true); }
+}
+async function reschedule(seq, now) {
+  const m = currentMsgs.find(x => x.sequenceNumber === seq);
+  let at;
+  if (now) at = new Date().toISOString();
+  else {
+    const w = askWhen(t('New time for message {0} (now due {1}): +2h, -30m, a date and time, or now', seq, dateTime(m.scheduledEnqueueTimeUtc)));
+    if (!w) return;
+    at = w.at ?? new Date(new Date(m.scheduledEnqueueTimeUtc).getTime() + w.shiftSeconds * 1000).toISOString();
+  }
+  try {
+    const r = await call('POST', `/api/scheduled/reschedule/${enc(currentPath)}?seq=${seq}&at=${encodeURIComponent(at)}`);
+    toast(r.state === 'Scheduled' ? t('Message {0} is now due {1}', seq, dateTime(r.scheduledEnqueueTimeUtc)) : t('Message {0} is deliverable now', seq));
+    scheduledView(currentPath); refresh();
+  } catch (e) { toast(e.message, true); }
+}
+async function cancelScheduled(seq) {
+  if (!confirm(t('Cancel scheduled message {0}? It is deleted.', seq))) return;
+  try { await call('DELETE', `/api/scheduled/${enc(currentPath)}/${seq}`); toast(t('Cancelled {0}', seq)); scheduledView(currentPath); refresh(); }
+  catch (e) { toast(e.message, true); }
+}
+
 async function peek(path) {
+  viewMode = 'peek';
   try {
     if (path !== currentPath) $('searchFilter').value = '';
     currentPath = path;
@@ -499,16 +573,22 @@ async function search() {
 async function bulk(action) {
   const filter = $('searchFilter').value.trim(), isDlq = currentPath.endsWith('/$deadletter');
   if (!filter) return;
-  let to = '';
+  let to = '', when = null;
+  if (action === 'reschedule') {
+    when = askWhen(t('Move the scheduled matches: +2h, -30m (by how much), a date and time, or now'));
+    if (!when) return;
+  }
   if (action === 'move') {
     to = prompt(t(isDlq ? 'Move the matches to (empty = where they failed):' : 'Move the matches to:'), '');
     if (to === null || (!to && !isDlq)) return;
   }
-  const base = `/api/messages/bulk/${action}/${enc(currentPath)}?filter=${encodeURIComponent(filter)}${to ? '&to=' + encodeURIComponent(to) : ''}`;
+  const base = `/api/messages/bulk/${action}/${enc(currentPath)}?filter=${encodeURIComponent(filter)}${to ? '&to=' + encodeURIComponent(to) : ''}`
+    + (when?.at ? '&at=' + encodeURIComponent(when.at) : '') + (when?.shiftSeconds != null ? '&shiftSeconds=' + when.shiftSeconds : '');
   try {
     const dry = await call('POST', base + '&dryRun=true');
     if (!dry.done) { toast(t('Nothing to do: {0} match(es), {1} locked', dry.matched, dry.skippedLocked)); return; }
-    const what = action === 'delete' ? t('Delete {0} message(s) for good', dry.done)
+    const what = action === 'reschedule' ? (when.at ? t('Reschedule {0} message(s) to {1}', dry.done, dateTime(when.at)) : t('Move {0} scheduled message(s) by {1}', dry.done, (when.shiftSeconds > 0 ? '+' : '-') + duration(Math.abs(when.shiftSeconds))))
+      : action === 'delete' ? t('Delete {0} message(s) for good', dry.done)
       : action === 'move' ? t('Move {0} message(s) to {1}', dry.done, to || t('where they failed'))
       : isDlq && !to ? t('Send {0} message(s) back to {1}', dry.done, t('where they failed')) : t('Send a copy of {0} message(s) to {1}', dry.done, to || currentPath);
     if (!confirm(`${what}?\n\n${filter}${dry.skippedLocked ? '\n\n' + t('{0} locked message(s) will be skipped.', dry.skippedLocked) : ''}${dry.more ? '\n\n' + t('More may match after these: run it again afterwards.') : ''}`)) return;

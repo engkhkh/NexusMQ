@@ -70,6 +70,19 @@ public sealed class NexusAdminClient
             + $"&dryRun={(dryRun ? "true" : "false")}&max={max}", null, ct);
 
     /// <summary>
+    /// Move every scheduled message that <paramref name="filter"/> matches to <paramref name="at"/>, or by <paramref name="shiftBy"/>
+    /// (negative = earlier). A time that has passed delivers them at once. Only scheduled messages are touched; use
+    /// <c>sys.State = 'Scheduled'</c> for all of them. Dry run first and pass its UpTo, as for the other bulk actions. Needs Manage.
+    /// </summary>
+    public Task<NexusBulkResult> RescheduleMatchingAsync(string entityPath, string filter, DateTimeOffset? at = null, TimeSpan? shiftBy = null,
+        long? upTo = null, bool dryRun = false, int max = 10_000, CancellationToken ct = default) =>
+        _client.SendAsync<NexusBulkResult>(HttpMethod.Post,
+            $"api/messages/bulk/reschedule/{NexusClient.Encode(entityPath)}?filter={Uri.EscapeDataString(filter)}"
+            + (at is { } t ? "&at=" + Uri.EscapeDataString(t.ToString("O")) : "")
+            + (shiftBy is { } s ? "&shiftSeconds=" + s.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) : "")
+            + (upTo is null ? "" : $"&upTo={upTo}") + $"&dryRun={(dryRun ? "true" : "false")}&max={max}", null, ct);
+
+    /// <summary>
     /// Pause a queue or subscription (adds to what is already paused), e.g. while a downstream system is repaired:
     /// <see cref="NexusPause.Receives"/> keeps accepting messages and delivers none (consumers stay connected and continue on
     /// resume), <see cref="NexusPause.Sends"/> refuses new messages (code "EntityDisabled"). Subscriptions pause receives only.

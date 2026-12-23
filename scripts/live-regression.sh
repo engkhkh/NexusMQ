@@ -166,6 +166,14 @@ if want cli; then
   check "move every match" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search clibulk \"customerId = 'A'\" --move --to clibulk-review | grep -q 'clibulk: move 3 of 3'"
   check "delete needs --yes" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search clibulk-review \"customerId = 'A'\" --delete | grep -q 'Add --yes to delete them for good'"
   check "delete every match with --yes" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search clibulk-review \"customerId = 'A'\" --delete --yes | grep -q 'delete 3 of 3' && dotnet '$CLI_DLL' --url http://localhost:5700 stats --json | python3 -c 'import json,sys; s={x[\"path\"]:x[\"active\"] for x in json.load(sys.stdin)}; assert (s[\"clibulk\"], s[\"clibulk-review\"])==(1,0), s'"
+  cli "${C[@]}" create queue clisched >/dev/null
+  for t in 7200 600 3600; do cli "${C[@]}" send clisched "due-in-$t" --delay $t --prop tenant=acme >/dev/null; done
+  check "scheduled lists by due time" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 scheduled clisched | grep -A1 'DUE (LOCAL)' | grep -q 'due-in-600' && dotnet '$CLI_DLL' --url http://localhost:5700 scheduled clisched | grep -q '3 scheduled; next in 1[0-9]m, last in 2h'"
+  check "reschedule one with --in" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 scheduled clisched reschedule 2 --in 3h | grep -q 'Message 2 on clisched is now due'"
+  check "reschedule every match with --shift" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search clisched \"tenant = 'acme'\" --reschedule --shift -30m | grep -q 'clisched: reschedule 3 of 3'"
+  check "deliver one now" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 scheduled clisched reschedule 3 --now | grep -q 'deliverable now' && dotnet '$CLI_DLL' --url http://localhost:5700 receive clisched --wait 2 | grep -q 'due-in-3600'"
+  check "cancel one" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 scheduled clisched cancel 1 | grep -q 'Cancelled scheduled message 1' && dotnet '$CLI_DLL' --url http://localhost:5700 scheduled clisched | grep -q '^1 scheduled'"
+  check "a bad --at is explained" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 scheduled clisched reschedule 2 --at tomorrowish 2>&1 | grep -q 'is not a time'"
   cli "${C[@]}" create queue cliconsumed >/dev/null
   cli "${C[@]}" send cliconsumed waiting >/dev/null
   check "consumers lists a queue waiting with no consumer" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 consumers | grep -A20 'no consumer' | grep -q 'cliconsumed: 1'"

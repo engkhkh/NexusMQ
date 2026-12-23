@@ -103,7 +103,12 @@ try
             var filter = a.Next() ?? a.Opt("filter") ?? throw new CliException("Give a filter: nexusmq search <entity> \"customerId = 'C-17'\"");
             var max = int.Parse(a.Opt("max") ?? "20");
             var paths = a.Has("dlq") ? new[] { entity, entity.TrimEnd('/') + "/$deadletter" } : [entity];
-            NexusBulkAction? action = a.Has("resend") ? NexusBulkAction.Resend : a.Has("move") ? NexusBulkAction.Move : a.Has("delete") ? NexusBulkAction.Delete : null;
+            NexusBulkAction? action = a.Has("resend") ? NexusBulkAction.Resend : a.Has("move") ? NexusBulkAction.Move
+                : a.Has("delete") ? NexusBulkAction.Delete : a.Has("reschedule") ? NexusBulkAction.Reschedule : null;
+            var shift = a.Opt("shift") is { } sh ? (sh.StartsWith('-') ? -ParseDuration(sh[1..], "--shift") : ParseDuration(sh.TrimStart('+'), "--shift")) : (TimeSpan?)null;
+            var when = shift is null ? When(a) : null;
+            if (action == NexusBulkAction.Reschedule && shift is null && when is null)
+                throw new CliException("Say when: --at <time>, --in <duration>, --now, or --shift <+/-duration>.");
             if (action is { } act)
             {
                 // Dry run first (counts and fixes upTo), then act on exactly those messages.
@@ -112,7 +117,9 @@ try
                 var exit = 0;
                 foreach (var path in paths)
                 {
-                    var dry = await admin.ApplyToMatchingAsync(path, filter, act, to, dryRun: true, ct: cts.Token);
+                    var dry = act == NexusBulkAction.Reschedule
+                        ? await admin.RescheduleMatchingAsync(path, filter, when, shift, dryRun: true, ct: cts.Token)
+                        : await admin.ApplyToMatchingAsync(path, filter, act, to, dryRun: true, ct: cts.Token);
                     var lockedNote = dry.SkippedLocked > 0 ? $", {dry.SkippedLocked} locked (left alone)" : "";
                     if (a.Has("dry-run") || dry.Done == 0 || (act == NexusBulkAction.Delete && !a.Has("yes")))
                     {
@@ -121,7 +128,9 @@ try
                         if (act == NexusBulkAction.Delete && !a.Has("dry-run") && dry.Done > 0) Console.WriteLine("  Add --yes to delete them for good.");
                         continue;
                     }
-                    var r = await admin.ApplyToMatchingAsync(path, filter, act, to, upTo: dry.UpTo, ct: cts.Token);
+                    var r = act == NexusBulkAction.Reschedule
+                        ? await admin.RescheduleMatchingAsync(path, filter, when, shift, upTo: dry.UpTo, ct: cts.Token)
+                        : await admin.ApplyToMatchingAsync(path, filter, act, to, upTo: dry.UpTo, ct: cts.Token);
                     if (r.Failed > 0) exit = 1;
                     if (json) { Out.Json(r, jsonOut); continue; }
                     Console.WriteLine($"{path}: {verb} {r.Done} of {r.Matched}{(r.SkippedLocked > 0 ? $", {r.SkippedLocked} locked (left alone)" : "")}"
@@ -475,6 +484,52 @@ try
             break;
         }
 
+        case "scheduled":
+        {
+            // nexusmq scheduled <entity>                                    what is coming, by due time
+            // nexusmq scheduled <entity> cancel <seq>
+            // nexusmq scheduled <entity> reschedule <seq> --at <time> | --in <duration> | --now
+            var entity = a.Required("entity");
+            var sender = client.CreateSender(entity);
+            switch (a.Next())
+            {
+                case null:
+                {
+                    var o = await sender.GetScheduledMessagesAsync(int.Parse(a.Opt("max") ?? "20"), cts.Token);
+                    if (json) { Out.Json(o, jsonOut); break; }
+                    if (o.Count == 0) { Console.WriteLine($"Nothing is scheduled on {entity}."); break; }
+                    var now = DateTimeOffset.UtcNow;
+                    Out.Table(["SEQ", "DUE (LOCAL)", "IN", "SUBJECT", "BODY"], o.Messages.Select(m => new[]
+                    {
+                        $"{m.SequenceNumber}", m.ScheduledEnqueueTimeUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "",
+                        m.ScheduledEnqueueTimeUtc is { } due ? Until(due - now) : "", m.Subject ?? "",
+                        m.BodyAsString.Length > 50 ? m.BodyAsString[..50] + "…" : m.BodyAsString
+                    }));
+                    Console.WriteLine($"{o.Count} scheduled; next in {Until(o.NextUtc!.Value - now)}, last in {Until(o.LastUtc!.Value - now)}"
+                        + (o.Count > o.Messages.Count ? $" (first {o.Messages.Count} shown; --max for more)." : "."));
+                    break;
+                }
+                case "cancel":
+                {
+                    var seq = long.Parse(a.Required("sequence number"));
+                    await sender.CancelScheduledMessageAsync(seq, cts.Token);
+                    Console.WriteLine($"Cancelled scheduled message {seq} on {entity}.");
+                    break;
+                }
+                case "reschedule":
+                {
+                    var seq = long.Parse(a.Required("sequence number"));
+                    var m = await sender.RescheduleMessageAsync(seq, When(a) ?? throw new CliException("Say when: --at <time>, --in <duration> or --now."), cts.Token);
+                    Console.WriteLine(m.State == NexusMessageState.Scheduled
+                        ? $"Message {seq} on {entity} is now due {m.ScheduledEnqueueTimeUtc!.Value.ToLocalTime():yyyy-MM-dd HH:mm:ss} (in {Until(m.ScheduledEnqueueTimeUtc.Value - DateTimeOffset.UtcNow)})."
+                        : $"Message {seq} on {entity} is deliverable now.");
+                    break;
+                }
+                default: throw new CliException("Use: nexusmq scheduled <entity> [cancel <seq> | reschedule <seq> --at <time> | --in <duration> | --now]");
+            }
+            break;
+        }
+
         case "deadletters":
         {
             // nexusmq deadletters <entity>                     groups by reason and error
@@ -653,6 +708,20 @@ static NexusQueueOptions? QueueOptions(Args a)
     o.ForwardDeadLetteredMessagesTo = a.Opt("forward-dlq-to");
     return o;
 }
+
+// --at <time> (local unless it says Z or +hh:mm), --in <duration>, --now
+static DateTimeOffset? When(Args a)
+{
+    if (a.Has("now")) return DateTimeOffset.UtcNow;
+    if (a.Opt("in") is { } d) return DateTimeOffset.UtcNow + ParseDuration(d, "--in");
+    if (a.Opt("at") is { } t)
+        return DateTimeOffset.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var at)
+            ? at : throw new CliException($"--at '{t}' is not a time: use e.g. 2026-12-24T09:00 (local) or 2026-12-24T06:00Z.");
+    return null;
+}
+
+static string Until(TimeSpan t) => t <= TimeSpan.Zero ? "now" : t.TotalSeconds < 90 ? $"{t.TotalSeconds:0}s" : t.TotalMinutes < 90 ? $"{t.TotalMinutes:0}m"
+    : t.TotalHours < 48 ? $"{t.TotalHours:0.#}h" : $"{t.TotalDays:0.#}d";
 
 static string PausedText(NexusEntityStats s) => s.Status switch
 {

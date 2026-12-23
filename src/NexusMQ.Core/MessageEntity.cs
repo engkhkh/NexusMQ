@@ -376,6 +376,48 @@ public sealed class MessageEntity
         }
     }
 
+    /// <summary>
+    /// Move a scheduled message to <paramref name="at"/>; at or before <paramref name="now"/> it becomes deliverable at once.
+    /// Its expiry moves with it (it counts from the scheduled time). Returns a copy of the message as it is now.
+    /// </summary>
+    public BrokerMessage Reschedule(long sequenceNumber, DateTimeOffset at, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            if (!_scheduled.TryGetValue(sequenceNumber, out var m))
+                throw GetMessage(sequenceNumber) is { } other
+                    ? new NexusException(NexusErrorCode.BadRequest, $"Message {sequenceNumber} in '{Path}' is not scheduled (it is {other.State}).")
+                    : new NexusException(NexusErrorCode.MessageNotFound, $"Message {sequenceNumber} not found in '{Path}'.");
+            m.ScheduledEnqueueTimeUtc = at;
+            if (m.TimeToLive is { } ttl) m.ExpiresAtUtc = at + ttl;
+            if (at <= now)
+            {
+                _scheduled.Remove(sequenceNumber);
+                m.State = MessageState.Active;
+                _active[sequenceNumber] = m;
+            }
+            Persist(m);
+            if (m.State == MessageState.Active) Signal();
+            return m.Clone();
+        }
+    }
+
+    /// <summary>Scheduled messages by due time (then sequence number): how many, the next and last due time, the first <paramref name="max"/>.</summary>
+    public ScheduledOverview GetScheduled(int max)
+    {
+        lock (_gate)
+        {
+            var ordered = _scheduled.Values.OrderBy(m => m.ScheduledEnqueueTimeUtc).ThenBy(m => m.SequenceNumber);
+            return new ScheduledOverview
+            {
+                Count = _scheduled.Count,
+                NextUtc = _scheduled.Count == 0 ? null : _scheduled.Values.Min(m => m.ScheduledEnqueueTimeUtc),
+                LastUtc = _scheduled.Count == 0 ? null : _scheduled.Values.Max(m => m.ScheduledEnqueueTimeUtc),
+                Messages = ordered.Take(max).Select(m => m.Clone()).ToList()
+            };
+        }
+    }
+
     // ---------------------------------------------------------------- receive
 
     /// <summary>

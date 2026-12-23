@@ -219,7 +219,7 @@ nexusmq --key change-me doctor
 | A subscription that only gets some messages | a SQL filter: `CreateSubscriptionAsync("order-events", "big", [new NexusSubscriptionRule { SqlFilter = "total > 1000" }])` (set `ApplicationProperties["total"]` when sending) |
 | RabbitMQ-style routing by key | an **exchange** (`direct`, `topic`, `fanout`, `headers`) bound to queues; send to `exchanges/<name>` with a routing key |
 | Messages for one customer processed in order | a **session** queue (`RequiresSession = true`), set `SessionId` when sending, and `AddNexusMQSessionHandler<T>` |
-| Do it later | `ScheduledEnqueueTimeUtc` on the message |
+| Do it later | `ScheduledEnqueueTimeUtc` on the message (or `sender.ScheduleMessageAsync`); see and move them with `nexusmq scheduled <queue>` |
 | Urgent messages before the rest | a queue with `MaxPriority = 9` and `Priority` on each message (higher first, FIFO within a priority) |
 | No duplicates when a send is retried | `DuplicateDetectionWindow` on the queue; messages keep their `MessageId` across retries |
 | Several messages processed at the same time | `MaxConcurrentCalls` (and `PrefetchCount`) on the handler options |

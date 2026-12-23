@@ -202,6 +202,13 @@ await client.Admin.ResumeAsync("orders");
 await client.Admin.PauseAsync("orders", NexusPause.Sends);      // refuse new messages (NexusClientException "EntityDisabled", 409)
 // Subscriptions pause receives only. CLI: nexusmq pause orders --receive --reason "...", nexusmq resume orders.
 
+// Scheduled messages: what is coming (by due time), move one, deliver now, or move every match. Listing needs Listen,
+// one reschedule Send (like cancelling), the bulk reschedule Manage. CLI: nexusmq scheduled reminders [reschedule <seq> --in 2h]
+var coming = await sender.GetScheduledMessagesAsync();                 // Count, NextUtc, LastUtc, Messages by due time
+await sender.RescheduleMessageAsync(coming.Messages[0].SequenceNumber, DateTimeOffset.UtcNow.AddHours(2));
+await sender.RescheduleMessageAsync(coming.Messages[0].SequenceNumber, DateTimeOffset.UtcNow);   // deliver now
+await client.Admin.RescheduleMatchingAsync("reminders", "tenant = 'acme'", shiftBy: TimeSpan.FromMinutes(-30));
+
 // Delayed delivery, TTL, dead letters
 await sender.ScheduleMessageAsync(msg, DateTimeOffset.UtcNow.AddMinutes(5));
 msg.TimeToLive = TimeSpan.FromHours(1);
