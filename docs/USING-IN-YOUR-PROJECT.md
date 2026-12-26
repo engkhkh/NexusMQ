@@ -229,6 +229,38 @@ Reading groups needs **Listen** on the entity; resending or deleting a group nee
 same with `nexusmq deadletters orders` and `nexusmq deadletters orders resend <group> [--dry-run]`; the dashboard shows the groups
 above the messages when you click **DLQ**. Prometheus gets `nexusmq_messages_deadlettered_by_reason_total{entity,reason}`.
 
+## Webhooks: deliver to a service without a NexusMQ client
+
+The server can POST every message of a queue or subscription to an HTTP endpoint, so any service (Node, Python, a SaaS) can
+consume it. Set it once (Manage key); apps declaring the queue later do not remove it:
+```powershell
+nexusmq webhook orders set --endpoint https://billing.example/hooks/orders --new-secret   # prints the secret once
+nexusmq webhooks                                                                           # state, counts, last error
+```
+```csharp
+await client.Admin.SetWebhookAsync("orders", new NexusWebhookOptions { Url = "https://billing.example/hooks/orders", Secret = secret, MaxConcurrency = 8 });
+```
+Each request carries the body as is, its content type, `X-NexusMQ-Message-Id`, `X-NexusMQ-Delivery-Count` and
+`X-NexusMQ-Message` (JSON with subject, ids and properties). The endpoint answers: **2xx** = done; **4xx** (but 408/429) =
+dead-lettered at once (`WebhookRejected`, with your answer); **5xx, 429, a timeout or no answer** = tried again later (your
+`Retry-After`, else the queue's `RetryDelay`, else 5 s doubling to 10 min), dead-lettered (`WebhookFailed`) after the last try.
+Delivery is at-least-once: make the handler safe to run twice (use `X-NexusMQ-Message-Id`).
+
+Check the signature in the receiving service (.NET, with the `NexusMQ.Client` package):
+```csharp
+app.MapPost("/hooks/orders", async (HttpRequest req) =>
+{
+    using var ms = new MemoryStream();
+    await req.Body.CopyToAsync(ms);
+    if (!NexusWebhookSignature.Verify(secret, req.Headers["X-NexusMQ-Signature"], ms.ToArray())) return Results.Unauthorized();
+    var order = JsonSerializer.Deserialize<OrderPlaced>(ms.ToArray());
+    // ... 
+    return Results.Ok();
+});
+```
+Elsewhere: the header is `t=<unix seconds>,v1=<hex>`, where hex = HMAC-SHA256(secret, `"<t>." + raw body`); reject old `t`.
+The dashboard's **Webhooks** panel, `nexusmq_webhook_*` metrics, the doctor and the `NexusMQWebhookFailing` alert show trouble.
+
 ## Push vs long-polling
 Processors use WebSocket push by default. Tune them with:
 ```csharp

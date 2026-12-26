@@ -243,6 +243,9 @@ public sealed class NexusNode : IDisposable
     }
 
     /// <summary>The broker (primary only). Throws Standby on a standby.</summary>
+    /// <summary>The broker when this server serves clients, else null (no exception): for background work such as webhooks.</summary>
+    internal Broker? CurrentBroker => _broker;
+
     public Broker Broker => _broker ?? throw new NexusException(NexusErrorCode.Standby,
         $"This node is a standby (primary: {Options.PrimaryUrl}). Send requests to the primary.");
 

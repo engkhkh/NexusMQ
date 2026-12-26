@@ -91,6 +91,13 @@
         <tbody id="stats"></tbody>
       </table>
     </section>
+    <section id="webhooksSection" style="display:none">
+      <h2>Webhooks</h2>
+      <table>
+        <thead><tr><th>Entity</th><th>Endpoint</th><th>State</th><th class="num">Delivered</th><th class="num">Retried</th><th class="num">Rejected</th><th class="num">In flight</th><th>Last success</th><th>Last error</th></tr></thead>
+        <tbody id="webhooks"></tbody>
+      </table>
+    </section>
     <section id="consumersSection" style="display:none">
       <h2>Consumers</h2>
       <table>
@@ -254,6 +261,8 @@ const AR = {
   'Purge all messages in {0}?': 'حذف كل الرسائل في {0}؟',
   "Filter, e.g. customerId = 'C-17' or sys.DeliveryCount > 2": "فلتر، مثلاً customerId = 'C-17' أو sys.DeliveryCount > 2",
   'search': 'بحث', 'clear': 'مسح',
+  'Webhooks': 'الويب هوك (Webhooks)', 'Endpoint': 'العنوان', 'Retried': 'أُعيدت', 'Rejected': 'رُفضت', 'Last success': 'آخر نجاح', 'Last error': 'آخر خطأ',
+  'Requests are not signed': 'الطلبات غير موقّعة', 'unsigned': 'غير موقّع', 'delivering': 'يُسلِّم', 'idle': 'خامل', 'failing': 'يفشل', 'paused': 'موقوف',
   'reschedule matches': 'إعادة جدولة النتائج', 'Show what is scheduled, by due time': 'عرض الرسائل المجدولة حسب موعدها',
   'now': 'الآن', 'in {0}': 'بعد {0}', 'Not a time: {0}': 'ليس وقتاً: {0}', 'deliver now': 'سلّم الآن', 'reschedule': 'إعادة جدولة',
   'cancel': 'إلغاء', 'Nothing is scheduled.': 'لا توجد رسائل مجدولة.', '{0} scheduled; next {1}, last {2}': '{0} مجدولة؛ الأقرب {1}، الأبعد {2}',
@@ -438,6 +447,19 @@ async function loadConsumers() {
     <td title="${esc(t('since {0}', dateTime(c.sinceUtc)))}">${sinceAgo(c.lastActivityUtc)}</td></tr>`).join('');
   return r;
 }
+// Webhooks (entities that push their messages to an HTTP endpoint): shown when there are any, on the server that delivers.
+async function loadWebhooks() {
+  let list;
+  try { list = await call('GET', '/api/webhooks'); } catch { $('webhooksSection').style.display = 'none'; return; }
+  $('webhooksSection').style.display = list.length ? '' : 'none';
+  const cls = { failing: 'dl', paused: 'muted' };
+  $('webhooks').innerHTML = list.map(h => `<tr><td>${ltr(h.entity)}</td>
+    <td dir="ltr" style="max-width:260px;overflow:hidden;text-overflow:ellipsis" title="${esc(h.url)}">${esc(h.url)}${h.signed ? '' : ` <span class="tag" title="${t('Requests are not signed')}">${t('unsigned')}</span>`}</td>
+    <td class="${cls[h.state] || ''}"><span class="tag">${t(h.state)}</span></td>
+    <td class="num">${h.delivered}</td><td class="num">${h.retried}</td><td class="num ${h.rejected ? 'dl' : ''}">${h.rejected}</td><td class="num">${h.inFlight}</td>
+    <td>${h.lastSuccessUtc ? sinceAgo(h.lastSuccessUtc) : t('never')}</td>
+    <td class="${h.consecutiveFailures ? 'dl' : 'muted'}" title="${esc(h.lastFailureUtc ? dateTime(h.lastFailureUtc) : '')}">${h.lastError && h.consecutiveFailures ? ltr(h.lastError) : ''}</td></tr>`).join('');
+}
 // On a follower or standby (serving = false) the tables are read from that server's own copy (?stale=true).
 async function refresh() {
   try {
@@ -448,6 +470,7 @@ async function refresh() {
     const topo = await call('GET', '/api/topology' + q);
     if (stale) showStale(contact); else computeRates(stats);
     const cons = stale ? null : await loadConsumers();
+    if (!stale) await loadWebhooks(); else $('webhooksSection').style.display = 'none';
     const dash = `<span class="muted" title="${t('Known only to the leader')}">—</span>`;
     const consOf = s => { const e = cons?.entities.find(x => x.entity.toLowerCase() === s.path.toLowerCase()); return e ? e.push + e.pull : null; };
     const consCell = s => { if (stale || !cons) return dash; const n = consOf(s);

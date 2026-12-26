@@ -59,6 +59,8 @@ public static class NexusBrokerExtensions
                 o.Cluster.NodeId is { Length: > 0 } id ? id : null);
         });
         services.AddHostedService(sp => sp.GetRequiredService<NexusBackupScheduler>());
+        services.AddSingleton<NexusWebhookDispatcher>();
+        services.AddHostedService(sp => sp.GetRequiredService<NexusWebhookDispatcher>());
         services.AddSingleton(sp =>
         {
             var opts = sp.GetRequiredService<IOptions<NexusServerOptions>>().Value;
@@ -259,8 +261,8 @@ public static class NexusBrokerExtensions
             return node.Status();
         });
         // Read-only: on a follower/standby with ?stale these are answered from its own copy (NexusNode.Reads).
-        api.MapGet("/metrics", (NexusNode node, NexusBackupScheduler backups, HttpContext http) =>
-            Results.Text(node.Reads(http).RenderMetrics() + backups.RenderMetrics(), "text/plain; version=0.0.4; charset=utf-8"));
+        api.MapGet("/metrics", (NexusNode node, NexusBackupScheduler backups, NexusWebhookDispatcher hooks, HttpContext http) =>
+            Results.Text(node.Reads(http).RenderMetrics() + backups.RenderMetrics() + hooks.RenderMetrics(), "text/plain; version=0.0.4; charset=utf-8"));
         return api;
     }
 
@@ -354,7 +356,17 @@ public static class NexusBrokerExtensions
 
     private static void MapManagement(RouteGroupBuilder api)
     {
-        api.MapGet("/topology", (NexusNode node, HttpContext http) => node.Reads(http).GetTopology());
+        api.MapGet("/topology", (NexusNode node, HttpContext http) => Broker.RedactSecrets(node.Reads(http).GetTopology())); // no webhook secrets
+
+        // Webhooks: push an entity's messages to an HTTP endpoint (see WebhookOptions). Status: Monitor; set/remove: Manage.
+        api.MapGet("/webhooks", (NexusWebhookDispatcher hooks) => hooks.GetStatus());
+        api.MapPut("/webhooks/{**path}", (Broker b, string path, WebhookOptions webhook) =>
+        {
+            var o = b.SetWebhook(path, webhook);
+            return new { entity = path.Trim('/'), url = Broker.RedactUrl(o.Webhook!.Url), signed = !string.IsNullOrEmpty(o.Webhook.Secret),
+                         o.Webhook.MaxConcurrency, timeoutSeconds = o.Webhook.Timeout.TotalSeconds };
+        });
+        api.MapDelete("/webhooks/{**path}", (Broker b, string path) => { b.SetWebhook(path, null); return Results.NoContent(); });
         api.MapGet("/stats", (NexusNode node, HttpContext http) => node.Reads(http).GetStats());
 
         api.MapPut("/queues/{name}", (Broker b, string name, QueueOptions? options) => b.CreateQueue(name, options));

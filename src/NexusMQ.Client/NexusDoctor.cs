@@ -38,6 +38,7 @@ public sealed class DoctorServer
     public NexusBackupStatus? Backup { get; set; }
     /// <summary>Its consumers (only the leader / primary knows them; null elsewhere and before 1.29).</summary>
     public NexusConsumersReport? Consumers { get; set; }
+    public List<NexusWebhookStatus>? Webhooks { get; set; }
 
     internal JsonElement? Cluster => Status is { } s && s.TryGetProperty("cluster", out var c) && c.ValueKind == JsonValueKind.Object ? c : null;
     internal string? NodeId => Cluster is { } c ? Str(c, "nodeId") : null;
@@ -155,6 +156,9 @@ public static class NexusDoctor
             using var consumers = await http.SendAsync(Get("api/consumers"), ct).ConfigureAwait(false);
             if (consumers.IsSuccessStatusCode)
                 s.Consumers = await consumers.Content.ReadFromJsonAsync<NexusConsumersReport>(NexusJson.Options, ct).ConfigureAwait(false);
+            using var hooks = await http.SendAsync(Get("api/webhooks"), ct).ConfigureAwait(false); // 1.37+, on the leader
+            if (hooks.IsSuccessStatusCode)
+                s.Webhooks = await hooks.Content.ReadFromJsonAsync<List<NexusWebhookStatus>>(NexusJson.Options, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException && !ct.IsCancellationRequested) { }
         return s;
@@ -259,6 +263,16 @@ public static class NexusDoctor
                     $"Start the app that processes {e.Entity}, or check its log and key (nexusmq consumers {e.Entity}).", Rb("nexusmqnoconsumers")));
         }
 
+        // Webhooks that keep failing: messages pile up or end in the dead-letter queue
+        foreach (var h in up.Select(s => s.Webhooks).FirstOrDefault(w => w is { Count: > 0 }) ?? [])
+        {
+            if (h.ConsecutiveFailures < WebhookFailing) continue;
+            var lastOk = h.LastSuccessUtc is { } ok ? $"last success {Age(DateTimeOffset.UtcNow - ok)} ago" : "no success yet";
+            f.Add(new(DoctorSeverity.Warning, "webhook",
+                $"{h.Entity}'s webhook to {h.Url} failed {h.ConsecutiveFailures} times in a row ({lastOk}): {h.LastError}",
+                $"Check that service; messages are retried with back-off and dead-lettered after the last try (nexusmq webhooks).", Rb("nexusmqwebhookfailing")));
+        }
+
         // Dead letters
         foreach (var e in stats?.Where(e => e.DeadLetter > 0) ?? [])
             f.Add(new(DoctorSeverity.Info, "dead letters", $"{e.Path}/$deadletter holds {e.DeadLetter} message(s)",
@@ -282,6 +296,9 @@ public static class NexusDoctor
 
         return Done(f, servers, mode);
     }
+
+    /// <summary>A webhook that failed this many times in a row (with no success in between) gets a warning.</summary>
+    public const int WebhookFailing = 3;
 
     /// <summary>Paused this long, the doctor warns instead of informing (as the NexusMQEntityPaused alert does).</summary>
     public static readonly TimeSpan PausedLong = TimeSpan.FromHours(1);

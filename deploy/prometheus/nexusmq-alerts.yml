@@ -115,6 +115,18 @@ groups:
           description: "Sends or receives of {{ $labels.entity }} are paused (nexusmq stats shows what and why). Resume it when the reason is dealt with: nexusmq resume {{ $labels.entity }}."
           runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqentitypaused"
 
+      - alert: NexusMQWebhookFailing
+        # Requests to a webhook keep failing (retried or dead-lettered) and none has succeeded for 10 minutes.
+        expr: |
+          sum by (entity) (increase(nexusmq_webhook_deliveries_total{result=~"retry|rejected"}[10m])) > 0
+            unless on (entity) sum by (entity) (increase(nexusmq_webhook_deliveries_total{result="ok"}[10m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.entity }}'s webhook keeps failing"
+          description: "No request to the webhook of {{ $labels.entity }} has succeeded for 10 minutes while some failed. Messages are retried with back-off and dead-lettered after the last try. nexusmq webhooks shows the last error."
+          runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqwebhookfailing"
+
       - alert: NexusMQBackupTooOld
         # Only where scheduled backups are on (NexusMQ:Backup:Every): the newest backup on any server is over two intervals old.
         expr: (time() - max(nexusmq_backup_last_success_timestamp_seconds)) > 2 * max(nexusmq_backup_interval_seconds)

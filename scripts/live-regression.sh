@@ -174,6 +174,18 @@ if want cli; then
   check "deliver one now" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 scheduled clisched reschedule 3 --now | grep -q 'deliverable now' && dotnet '$CLI_DLL' --url http://localhost:5700 receive clisched --wait 2 | grep -q 'due-in-3600'"
   check "cancel one" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 scheduled clisched cancel 1 | grep -q 'Cancelled scheduled message 1' && dotnet '$CLI_DLL' --url http://localhost:5700 scheduled clisched | grep -q '^1 scheduled'"
   check "a bad --at is explained" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 scheduled clisched reschedule 2 --at tomorrowish 2>&1 | grep -q 'is not a time'"
+  # Webhooks: a tiny receiver (scripts/webhook-receiver.py) records what NexusMQ POSTs; "reject-me" gets 422.
+  HOOKLOG=$(mktemp); python3 "$(dirname "$0")/webhook-receiver.py" 5790 "$HOOKLOG" & PIDS+=($!); sleep 0.5
+  cli "${C[@]}" create queue clihook >/dev/null
+  check "set a signed webhook" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 webhook clihook set --endpoint 'http://127.0.0.1:5790/in?token=t0p' --new-secret --timeout 5s | grep -q 'Secret (shown once'"
+  cli "${C[@]}" send clihook "hello-hook" >/dev/null
+  cli "${C[@]}" send clihook "reject-me" >/dev/null
+  check "the webhook receives the message, signed" bash -c "for i in \$(seq 50); do grep -q hello-hook '$HOOKLOG' && break; sleep 0.2; done; grep hello-hook '$HOOKLOG' | grep -q '\"sig\": \"t='"
+  check "a 4xx answer dead-letters with WebhookRejected" bash -c "for i in \$(seq 50); do dotnet '$CLI_DLL' --url http://localhost:5700 peek 'clihook/\$deadletter' | grep -q WebhookRejected && exit 0; sleep 0.3; done; exit 1"
+  check "webhooks lists it without the token" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 webhooks | grep clihook | grep -q 'http://127.0.0.1:5790/in?…' && ! dotnet '$CLI_DLL' --url http://localhost:5700 webhooks --json | grep -q t0p"
+  check "the topology hides the secret" bash -c "curl -s localhost:5700/api/topology | grep -q '\"secret\":\"\*\*\*\"'"
+  check "metrics count the webhook" bash -c "curl -s localhost:5700/api/metrics | grep -q 'nexusmq_webhook_deliveries_total{entity=\"clihook\",result=\"ok\"} 1'"
+  check "remove the webhook" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 webhook clihook remove | grep -q 'no longer pushes' && dotnet '$CLI_DLL' --url http://localhost:5700 webhooks | grep -q 'No webhooks'"
   cli "${C[@]}" create queue cliconsumed >/dev/null
   cli "${C[@]}" send cliconsumed waiting >/dev/null
   check "consumers lists a queue waiting with no consumer" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 consumers | grep -A20 'no consumer' | grep -q 'cliconsumed: 1'"

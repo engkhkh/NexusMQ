@@ -22,6 +22,7 @@ Commands below use `nexusmq --url <all servers> --key <key>`, shortened to `nexu
 | NexusMQEntityNearlyFull | warning (doctor: warning, error when full) | [Nearly full](#nexusmqentitynearlyfull) |
 | NexusMQEntityOverflowing | warning | [Overflowing](#nexusmqentityoverflowing) |
 | NexusMQEntityPaused | warning (doctor: info, warning after an hour) | [Paused](#nexusmqentitypaused) |
+| NexusMQWebhookFailing | warning (doctor: after 3 failures in a row) | [Webhook failing](#nexusmqwebhookfailing) |
 | NexusMQBackupTooOld | warning | [Backups too old](#nexusmqbackuptooold) |
 | doctor only | | [Open broker](#open-broker), [Plain HTTP](#plain-http), [Clocks](#clocks), [Mixed versions](#mixed-versions), [Even number of voters](#even-number-of-voters), [Server not checked](#server-not-checked), [Key rejected](#key-rejected), [Standby](#standby) |
 
@@ -213,6 +214,27 @@ paused, why (the `--reason` given) and how many messages wait. The audit log sho
 get the waiting messages at once; nothing needs restarting. Resume only one side with `--send` or `--receive`. If the backlog
 is large, watch the FULL column and the consumers while it drains. Apps that declare their queues at start-up do not resume
 them: only `resume` does.
+
+## NexusMQWebhookFailing
+
+**Means:** an entity pushes its messages to an HTTP endpoint (`nexusmq webhook <entity> set --endpoint …`), and for 10 minutes no request
+has succeeded while some failed. NexusMQ keeps trying: 5xx, 408, 429, timeouts and refused connections are retried with
+back-off (the endpoint's `Retry-After`, else the entity's retry delay, else 5 s doubling to 10 minutes) and dead-lettered with
+reason `WebhookFailed` after the last delivery (`MaxDeliveryCount`). Other 4xx answers and redirects are dead-lettered at once
+with reason `WebhookRejected`: the endpoint said the request itself is wrong.
+
+**Check:** `nexusmq … webhooks` shows each webhook's state, counts, last success and last error (status code and the start of
+the endpoint's answer); the dashboard's **Webhooks** panel the same. Dead letters say why:
+`nexusmq … search "<entity>/$deadletter" "sys.DeadLetterReason LIKE 'Webhook%'"`.
+- `Could not reach …` / `No answer within …`: the service is down, unreachable from the NexusMQ server (firewall, DNS) or too
+  slow; raise `--timeout` (it must stay below the entity's lock duration) or lower `--concurrency` if it is overloaded.
+- `HTTP 401/403`: the service refuses the signature or its own credentials; compare the secret on both sides.
+- `HTTP 404`, `HTTP 301/302`: the URL is wrong; set it again with the right one.
+
+**Fix:** repair the service or the URL (`nexusmq … webhook <entity> set --endpoint … [--secret …]`; setting it again changes it
+in place). Messages still waiting are delivered as soon as requests succeed. Then send the dead letters back:
+`nexusmq … search "<entity>/$deadletter" "sys.DeadLetterReason LIKE 'Webhook%'" --resend`. To stop pushing while the service
+is repaired, `nexusmq … pause <entity> --receive` (messages wait) and `resume` afterwards.
 
 ## NexusMQBackupTooOld
 

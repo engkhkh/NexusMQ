@@ -722,6 +722,31 @@ public sealed class ClusterTests : IDisposable
     }
 
     [Fact]
+    public async Task The_next_leader_takes_over_webhook_delivery()
+    {
+        await using var hook = await HookReceiver.StartAsync();
+        using var client = new NexusClient(AllUrls, "master");
+        await client.Admin.CreateQueueAsync("hooked");
+        await client.Admin.SetWebhookAsync("hooked", new NexusWebhookOptions { Url = hook.Url + "/hook/hooked" });
+        var sender = client.CreateSender("hooked");
+        for (var i = 0; i < 5; i++) await sender.SendMessageAsync(new NexusMessage($"before{i}") { MessageId = $"b{i}" });
+        await hook.WaitFor(() => hook.Requests.Count >= 5);
+
+        Kill(await LeaderId());
+        await LeaderId();
+        for (var i = 0; i < 5; i++)
+        {
+            var sent = false;
+            for (var tries = 0; !sent && tries < 50; tries++)
+            {
+                try { await sender.SendMessageAsync(new NexusMessage($"after{i}") { MessageId = $"a{i}" }); sent = true; }
+                catch (NexusClientException) { await Task.Delay(200); }
+            }
+        }
+        await hook.WaitFor(() => hook.Requests.Select(r => r.Headers["X-NexusMQ-Message-Id"].ToString()).Distinct().Count() == 10, 30);
+    }
+
+    [Fact]
     public async Task Restarted_node_catches_up()
     {
         var leader = await LeaderId();

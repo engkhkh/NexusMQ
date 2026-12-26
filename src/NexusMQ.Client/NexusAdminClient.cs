@@ -83,6 +83,24 @@ public sealed class NexusAdminClient
             + (upTo is null ? "" : $"&upTo={upTo}") + $"&dryRun={(dryRun ? "true" : "false")}&max={max}", null, ct);
 
     /// <summary>
+    /// Push every message of a queue or subscription to an HTTP endpoint, for services without a NexusMQ client. The server
+    /// that serves clients (the leader in a cluster) POSTs each message: body as is, properties in headers (X-NexusMQ-Message
+    /// holds them as JSON), signed with <see cref="NexusWebhookOptions.Secret"/>. 2xx completes, 4xx (but 408/429) dead-letters
+    /// (reason WebhookRejected), anything else is retried with back-off and dead-lettered (WebhookFailed) on the last try.
+    /// Declaring the entity again keeps the webhook. Needs Manage.
+    /// </summary>
+    public Task SetWebhookAsync(string entityPath, NexusWebhookOptions webhook, CancellationToken ct = default) =>
+        _client.SendAsync<System.Text.Json.JsonElement>(HttpMethod.Put, $"api/webhooks/{NexusClient.Encode(entityPath)}", webhook, ct);
+
+    /// <summary>Stop pushing this entity's messages to its webhook (consumers can receive them again).</summary>
+    public Task RemoveWebhookAsync(string entityPath, CancellationToken ct = default) =>
+        _client.SendAsync<bool>(HttpMethod.Delete, $"api/webhooks/{NexusClient.Encode(entityPath)}", null, ct);
+
+    /// <summary>Every webhook and how it is doing: delivered, retried, rejected, in flight, the last success and error. Needs Monitor.</summary>
+    public Task<List<NexusWebhookStatus>> GetWebhooksAsync(CancellationToken ct = default) =>
+        _client.SendAsync<List<NexusWebhookStatus>>(HttpMethod.Get, "api/webhooks", null, ct);
+
+    /// <summary>
     /// Pause a queue or subscription (adds to what is already paused), e.g. while a downstream system is repaired:
     /// <see cref="NexusPause.Receives"/> keeps accepting messages and delivers none (consumers stay connected and continue on
     /// resume), <see cref="NexusPause.Sends"/> refuses new messages (code "EntityDisabled"). Subscriptions pause receives only.

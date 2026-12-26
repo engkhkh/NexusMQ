@@ -484,6 +484,53 @@ try
             break;
         }
 
+        case "webhooks":
+        {
+            var hooks = await admin.GetWebhooksAsync(cts.Token);
+            if (json) { Out.Json(hooks, jsonOut); break; }
+            if (hooks.Count == 0) { Console.WriteLine("No webhooks. Add one: nexusmq webhook <entity> set --endpoint https://..."); break; }
+            var now = DateTimeOffset.UtcNow;
+            Out.Table(["ENTITY", "URL", "STATE", "DELIVERED", "RETRIED", "REJECTED", "IN FLIGHT", "LAST OK", "LAST ERROR"], hooks.Select(h => new[]
+            {
+                h.Entity, h.Url + (h.Signed ? "" : " (unsigned)"), h.State, $"{h.Delivered}", $"{h.Retried}", $"{h.Rejected}", $"{h.InFlight}",
+                h.LastSuccessUtc is { } ok ? Until(now - ok) + " ago" : "-",
+                h.LastError is { } e && h.ConsecutiveFailures > 0 ? (e.Length > 60 ? e[..60] + "…" : e) : ""
+            }));
+            break;
+        }
+
+        case "webhook":
+        {
+            // nexusmq webhook <entity> set --endpoint <https://...> [--secret s | --new-secret] [--concurrency 4] [--timeout 10s]
+            // (not --url: that is the NexusMQ server's address)
+            // nexusmq webhook <entity> remove
+            var entity = a.Required("entity");
+            switch (a.Next())
+            {
+                case "set":
+                {
+                    var hookUrl = a.Opt("endpoint") ?? throw new CliException("Give the address: --endpoint https://service.example/hooks/orders");
+                    var secret = a.Has("new-secret") ? Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)) : a.Opt("secret");
+                    await admin.SetWebhookAsync(entity, new NexusWebhookOptions
+                    {
+                        Url = hookUrl, Secret = secret,
+                        MaxConcurrency = int.Parse(a.Opt("concurrency") ?? "4"),
+                        Timeout = a.Opt("timeout") is { } t ? ParseDuration(t, "--timeout") : TimeSpan.FromSeconds(10)
+                    }, cts.Token);
+                    Console.WriteLine($"Messages of {entity} now go to {hookUrl}{(secret is null ? " (unsigned: add --new-secret to sign them)" : ", signed")}.");
+                    if (a.Has("new-secret"))
+                        Console.WriteLine($"Secret (shown once; give it to the receiving service to check X-NexusMQ-Signature): {secret}");
+                    break;
+                }
+                case "remove":
+                    await admin.RemoveWebhookAsync(entity, cts.Token);
+                    Console.WriteLine($"{entity} no longer pushes to a webhook; consumers can receive its messages.");
+                    break;
+                default: throw new CliException("Use: nexusmq webhook <entity> set --endpoint <address> [--new-secret] | remove   (nexusmq webhooks lists them)");
+            }
+            break;
+        }
+
         case "scheduled":
         {
             // nexusmq scheduled <entity>                                    what is coming, by due time

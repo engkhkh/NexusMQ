@@ -106,6 +106,44 @@ public enum NexusBulkAction
     Reschedule
 }
 
+/// <summary>
+/// Push an entity's messages to an HTTP endpoint (<see cref="NexusAdminClient.SetWebhookAsync"/>): each message is POSTed with its
+/// body as is; 2xx completes it, 4xx (but 408 and 429) dead-letters it, anything else is retried with back-off.
+/// </summary>
+public sealed class NexusWebhookOptions
+{
+    /// <summary>http:// or https:// address.</summary>
+    public string Url { get; set; } = "";
+    /// <summary>Signs each request (check it with <see cref="NexusWebhookSignature.Verify"/>); null = unsigned.</summary>
+    public string? Secret { get; set; }
+    /// <summary>Requests in flight at once (1–64).</summary>
+    public int MaxConcurrency { get; set; } = 4;
+    /// <summary>How long to wait for an answer (1 s – 5 min, shorter than the entity's lock duration).</summary>
+    public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
+}
+
+/// <summary>How a webhook is doing (<see cref="NexusAdminClient.GetWebhooksAsync"/>).</summary>
+public sealed class NexusWebhookStatus
+{
+    public string Entity { get; init; } = "";
+    /// <summary>Scheme, host and path (query strings are hidden).</summary>
+    public string Url { get; init; } = "";
+    public bool Signed { get; init; }
+    public int MaxConcurrency { get; init; }
+    public double TimeoutSeconds { get; init; }
+    /// <summary>delivering, idle, failing or paused.</summary>
+    public string State { get; init; } = "";
+    public long Delivered { get; init; }
+    public long Retried { get; init; }
+    public long Rejected { get; init; }
+    public int InFlight { get; init; }
+    public int ConsecutiveFailures { get; init; }
+    public DateTimeOffset? LastSuccessUtc { get; init; }
+    public DateTimeOffset? LastFailureUtc { get; init; }
+    public string? LastError { get; init; }
+    public int? LastStatusCode { get; init; }
+}
+
 /// <summary>An entity's scheduled messages by due time (<see cref="NexusSender.GetScheduledMessagesAsync"/>).</summary>
 public sealed class NexusScheduledOverview
 {

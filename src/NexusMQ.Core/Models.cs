@@ -122,6 +122,25 @@ public sealed class ReceivedMessage
 }
 
 /// <summary>Settings shared by queues and subscriptions.</summary>
+/// <summary>
+/// Push every message of a queue or subscription to an HTTP endpoint: POST with the body as is, the message's properties as
+/// headers, and (with a secret) an HMAC-SHA256 signature. 2xx completes it, 4xx (but 408 and 429) dead-letters it, anything
+/// else, a timeout or no connection is retried with back-off until MaxDeliveryCount.
+/// </summary>
+public sealed class WebhookOptions
+{
+    /// <summary>http:// or https:// address to POST each message to.</summary>
+    public string Url { get; set; } = "";
+    /// <summary>Signs each request (header X-NexusMQ-Signature: t=&lt;unix time&gt;,v1=&lt;hex HMAC-SHA256 of "t.body"&gt;); none = unsigned.</summary>
+    public string? Secret { get; set; }
+    /// <summary>Requests in flight at once (1–64).</summary>
+    public int MaxConcurrency { get; set; } = 4;
+    /// <summary>How long to wait for an answer (1 s – 5 min, and shorter than the entity's lock duration).</summary>
+    public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    public WebhookOptions Copy() => (WebhookOptions)MemberwiseClone();
+}
+
 /// <summary>Whether a queue or subscription accepts messages and delivers them (like Azure Service Bus entity status).</summary>
 public enum EntityStatus
 {
@@ -189,7 +208,13 @@ public sealed class QueueOptions
     /// <summary>Why it is paused (free text from whoever paused it), shown in stats, the dashboard and the doctor.</summary>
     public string? StatusReason { get; set; }
 
-    internal QueueOptions Copy() => (QueueOptions)MemberwiseClone();
+    /// <summary>
+    /// Push messages to an HTTP endpoint instead of waiting for consumers (<see cref="WebhookOptions"/>). Set with
+    /// <see cref="Broker.SetWebhook"/>; like the pause status, declaring the entity again keeps it.
+    /// </summary>
+    public WebhookOptions? Webhook { get; set; }
+
+    internal QueueOptions Copy() { var o = (QueueOptions)MemberwiseClone(); o.Webhook = Webhook?.Copy(); return o; }
     internal bool SendPaused => Status is EntityStatus.SendDisabled or EntityStatus.Disabled;
     internal bool ReceivePaused => Status is EntityStatus.ReceiveDisabled or EntityStatus.Disabled;
 }

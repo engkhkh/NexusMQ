@@ -768,6 +768,44 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   subscription, deliver now, bulk shift, rights (Listen lists, Send reschedules one, bulk needs Manage); a cluster whose next
   leader keeps the new time; CLI regression. 416 tests.
 
+## Webhook delivery (Phase 38, 1.37)
+- `QueueOptions.Webhook` (`WebhookOptions`: `Url`, `Secret`, `MaxConcurrency` 1–64, `Timeout` 1 s–5 min and shorter than the
+  lock duration) on queues and subscriptions, set with `Broker.SetWebhook(path, options | null)`. Like the pause status it is
+  kept when an app declares the entity again. Refused on session entities (parallel requests would break the order) and dead-letter
+  queues; only http and https URLs.
+- `NexusWebhookDispatcher` (AspNetCore, a hosted service) runs on the server that has the broker. Every second it compares the
+  topology with its workers, so new, changed and removed webhooks, a lost leadership and a new leader's broker are picked up.
+  A worker peek-locks up to `MaxConcurrency` messages and POSTs each: the body as is with its content type,
+  `X-NexusMQ-Entity`, `-Message-Id`, `-Sequence-Number`, `-Delivery-Count`, `X-NexusMQ-Message` (JSON with subject, ids, time and
+  properties, non-ASCII escaped so Arabic text survives a header), `traceparent` when the message has one, and with a secret
+  `X-NexusMQ-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "t.body">` (Stripe-style, with a timestamp against replays).
+  - 2xx completes. 4xx (but 408 and 429) and redirects (not followed) dead-letter at once with reason `WebhookRejected` and the
+    status plus the start of the endpoint's answer. Anything else, a timeout or no connection is abandoned with back-off: the
+    endpoint's `Retry-After` (up to an hour), else the entity's retry delay (Phase 33), else 5 s doubling to 10 minutes; on the
+    last delivery it is dead-lettered with reason `WebhookFailed`.
+  - Each worker is listed as a push consumer (key `(webhook)`), so `nexusmq consumers`, the doctor and `NexusMQNoConsumers` see it.
+  - Found by the tests: a worker could still POST a message sent right after its webhook was removed (it noticed only at the next
+    reconcile); handing such messages back made the worker take them again in a loop until they were dead-lettered. Now a
+    worker checks its webhook before and after each receive and stops when it changed, handing back what it took. Also found:
+    the in-flight count leaked on success.
+- `NexusWebhookSignature.Sign/Verify` (client library) for the receiving service (5-minute tolerance, constant-time compare).
+- HTTP `GET /api/webhooks` (Monitor: state delivering/idle/failing/paused, delivered, retried, rejected, in flight, consecutive
+  failures, last success, last error and status), `PUT|DELETE /api/webhooks/{**path}` (Manage, audited). URLs are shown as
+  scheme, host and path (query strings hidden), and `GET /api/topology` shows secrets as `***`; backups keep them.
+- Metrics `nexusmq_webhook_deliveries_total{entity,result=ok|retry|rejected}`, `nexusmq_webhook_in_flight`,
+  `nexusmq_webhook_consecutive_failures`, `nexusmq_webhook_last_success_timestamp_seconds`; alert `NexusMQWebhookFailing`
+  (failures and no success for 10 minutes, for 5 minutes) with promtool tests; runbook section; doctor warning after 3 failures
+  in a row.
+- Client `Admin.SetWebhookAsync`, `RemoveWebhookAsync`, `GetWebhooksAsync`; CLI `nexusmq webhooks`, `nexusmq webhook <entity> set
+  --endpoint <url> [--new-secret | --secret s] [--concurrency 4] [--timeout 10s]` (not `--url`: found by the regression, that is
+  the server's address), `webhook <entity> remove`; dashboard **Webhooks** panel in both languages.
+- Tests: signatures (tampering, wrong secret, old timestamps, several v1 values, bad headers), the request (body, ASCII-only
+  headers, content type), settings checked, kept on re-declare and restart, redacted for monitoring (sabotage: in-flight leak,
+  no stop after removal, re-declare dropping it, 429 treated as rejected, secret shown); against a real endpoint: signed
+  delivery with Arabic properties and `traceparent`, retry delay and `Retry-After`, 4xx and last-try dead letters with the
+  endpoint's words, timeouts, at most `MaxConcurrency` at once, pause, re-declare, removal, validation, rights, consumers and the
+  doctor; a cluster whose next leader takes over delivery; CLI regression with a Python receiver. 425 tests.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -828,7 +866,8 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   with a dry run and `upTo`, in the API, client, CLI and dashboard.
 - **Phase 37 (done)**: scheduled messages: by due time, cancel and reschedule one or every match (to a time or by a shift), in
   the API, client, CLI and dashboard.
-- **Phase 38 (next)**: webhook delivery: a queue or subscription pushes each message to an HTTP endpoint (signed with HMAC),
-  with retries and back-off, dead-lettering after the last try, and status in the API, CLI, dashboard and metrics, so services
-  without a NexusMQ client can consume.
+- **Phase 38 (done)**: webhook delivery: queues and subscriptions push to an HTTP endpoint (signed, retried with back-off,
+  dead-lettered with the endpoint's answer), status in the API, CLI, dashboard, metrics, doctor and an alert.
+- **Phase 39 (next)**: message archive and replay: keep completed messages of chosen entities for a retention period, and replay
+  a time range (or a filter) to the same or another entity, in the API, CLI and dashboard.
 - **Later**: a published benchmark on proper hardware.

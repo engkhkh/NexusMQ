@@ -9,7 +9,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Switches =
-        ["json", "session", "retry-jitter", "send", "receive", "dlq", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "firing", "strict", "merge", "no-keys", "dry-run", "move", "copy", "none", "resend", "yes", "reschedule", "now"];
+        ["json", "session", "retry-jitter", "send", "receive", "dlq", "abandon", "deadletter", "delete", "version", "help", "insecure", "stale", "firing", "strict", "merge", "no-keys", "dry-run", "move", "copy", "none", "resend", "yes", "reschedule", "now", "new-secret"];
 
     private readonly List<string> _positional = [];
     private readonly List<(string Name, string? Value)> _options = [];
@@ -211,6 +211,10 @@ internal static class Help
              ... --resend [--to x] | --move --to x | --delete --yes  [--dry-run]   act on every match (dead letters go
                                               back to where they failed by default); a dry run counts first
              ... --reschedule --at <time> | --in 2h | --shift -30m | --now   move scheduled matches to another time
+          nexusmq webhooks                                              webhooks and how they are doing
+          nexusmq webhook <entity> set --endpoint <https://...> [--new-secret | --secret s] [--concurrency 4] [--timeout 10s]
+                                              push the entity's messages to that address (POST, signed)
+          nexusmq webhook <entity> remove
           nexusmq scheduled <entity> [--max 20]                         scheduled messages by due time
           nexusmq scheduled <entity> cancel <seq>
           nexusmq scheduled <entity> reschedule <seq> --at 2026-12-24T09:00 | --in 2h | --now   (--at is local time

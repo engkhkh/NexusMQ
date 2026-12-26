@@ -109,6 +109,7 @@ public sealed partial class Broker : IDisposable
             throw new NexusException(NexusErrorCode.BadRequest, "MaxSizeInMessages and MaxSizeInBytes must be 0 (unlimited) or more.");
         if (!Enum.IsDefined(options.Overflow))
             throw new NexusException(NexusErrorCode.BadRequest, "Overflow must be RejectNew, DropOldest or DeadLetterOldest.");
+        if (options.Webhook is { } hook) ValidateWebhook(hook, options);
         if (!Enum.IsDefined(options.Status))
             throw new NexusException(NexusErrorCode.BadRequest, "Status must be Active, SendDisabled, ReceiveDisabled or Disabled.");
         if (options.MaxPriority is < 0 or > 255)
@@ -129,13 +130,96 @@ public sealed partial class Broker : IDisposable
         "Subscriptions can only be paused for receives: refusing a topic's copies would fail sends to the whole topic. " +
         "Pause receives here (messages keep arriving and wait), or stop the producers.";
 
-    /// <summary>A re-declared entity keeps its pause status: only <see cref="Pause"/> and <see cref="Resume"/> change it.</summary>
+    /// <summary>
+    /// A re-declared entity keeps what operators set on it: its pause status (only <see cref="Pause"/> / <see cref="Resume"/>
+    /// change it) and its webhook (only <see cref="SetWebhook"/>).
+    /// </summary>
     private static QueueOptions KeepStatus(QueueOptions incoming, QueueOptions current)
     {
         var o = incoming.Copy();
         (o.Status, o.StatusChangedUtc, o.StatusReason) = (current.Status, current.StatusChangedUtc, current.StatusReason);
+        o.Webhook = current.Webhook?.Copy();
         return o;
     }
+
+    // ================================================================ webhooks
+
+    /// <summary>
+    /// Push every message of a queue or subscription to an HTTP endpoint (null removes it). Messages are then taken by the
+    /// server that serves clients (the leader in a cluster) and POSTed one by one; see <see cref="WebhookOptions"/>.
+    /// </summary>
+    public QueueOptions SetWebhook(string path, WebhookOptions? webhook)
+    {
+        var trimmed = path.Trim('/');
+        if (trimmed.EndsWith(DeadLetterSuffix, StringComparison.OrdinalIgnoreCase))
+            throw new NexusException(NexusErrorCode.BadRequest, "Dead-letter queues cannot have a webhook.");
+        lock (_topologyGate)
+        {
+            var (entity, definition) = FindQueueOrSubscriptionUnsafe(trimmed);
+            if (webhook is not null) ValidateWebhook(webhook, entity.Options);
+            var o = entity.Options.Copy();
+            o.Webhook = webhook?.Copy();
+            entity.Options = o;
+            if (definition is not null) definition.Options = o;
+            SaveTopologyUnsafe();
+            return o;
+        }
+    }
+
+    private static void ValidateWebhook(WebhookOptions w, QueueOptions entity)
+    {
+        if (!Uri.TryCreate(w.Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            throw new NexusException(NexusErrorCode.BadRequest, "The webhook URL must be an absolute http:// or https:// address.");
+        if (w.MaxConcurrency is < 1 or > 64) throw new NexusException(NexusErrorCode.BadRequest, "MaxConcurrency must be 1 to 64.");
+        if (w.Timeout < TimeSpan.FromSeconds(1) || w.Timeout > TimeSpan.FromMinutes(5))
+            throw new NexusException(NexusErrorCode.BadRequest, "The webhook timeout must be 1 second to 5 minutes.");
+        if (w.Timeout >= entity.LockDuration)
+            throw new NexusException(NexusErrorCode.BadRequest,
+                $"The webhook timeout ({w.Timeout.TotalSeconds:0} s) must be shorter than the lock duration ({entity.LockDuration.TotalSeconds:0} s), or a slow answer would be delivered twice.");
+        if (w.Secret is { Length: > 256 }) throw new NexusException(NexusErrorCode.BadRequest, "The webhook secret can be at most 256 characters.");
+        if (entity.RequiresSession)
+            throw new NexusException(NexusErrorCode.BadRequest, "Session entities cannot have a webhook: parallel requests would break the order.");
+    }
+
+    private (MessageEntity Entity, SubscriptionDefinition? Definition) FindQueueOrSubscriptionUnsafe(string path)
+    {
+        var parts = path.Split('/');
+        if (parts.Length == 1 && _queues.TryGetValue(parts[0], out var q)) return (q, null);
+        if (parts.Length == 3 && parts[1].Equals("subscriptions", StringComparison.OrdinalIgnoreCase)
+            && _topics.TryGetValue(parts[0], out var t) && t.Subscriptions.TryGetValue(parts[2], out var s))
+            return (s.Entity, s.Definition);
+        throw new NexusException(NexusErrorCode.EntityNotFound, $"Queue or subscription '{path}' not found.");
+    }
+
+    /// <summary>
+    /// A copy of the topology with webhook secrets replaced by "***" and webhook URLs cut to scheme, host and path (query strings
+    /// often carry tokens): what monitoring keys may see. Backups keep everything.
+    /// </summary>
+    public static TopologySnapshot RedactSecrets(TopologySnapshot t)
+    {
+        static QueueOptions? R(QueueOptions? o)
+        {
+            if (o?.Webhook is null) return o;
+            var c = o.Copy();
+            c.Webhook!.Secret = c.Webhook.Secret is null ? null : "***";
+            c.Webhook.Url = RedactUrl(c.Webhook.Url);
+            return c;
+        }
+        return new TopologySnapshot
+        {
+            Queues = t.Queues.Select(q => new QueueDefinition { Name = q.Name, Options = R(q.Options)! }).ToList(),
+            Topics = t.Topics.Select(x => new TopicDefinition
+            {
+                Name = x.Name, DuplicateDetectionWindow = x.DuplicateDetectionWindow,
+                Subscriptions = x.Subscriptions.Select(s => new SubscriptionDefinition { Name = s.Name, Options = R(s.Options)!, Rules = s.Rules }).ToList()
+            }).ToList(),
+            Exchanges = t.Exchanges,
+            Bindings = t.Bindings
+        };
+    }
+
+    public static string RedactUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u) ? $"{u.Scheme}://{u.Authority}{u.AbsolutePath}{(u.Query.Length > 0 ? "?…" : "")}" : url;
 
     // ================================================================ pause / resume
 

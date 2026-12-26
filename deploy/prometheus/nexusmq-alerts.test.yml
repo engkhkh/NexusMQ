@@ -292,3 +292,33 @@ tests:
               summary: "billing has been paused for over an hour"
               description: "Sends or receives of billing are paused (nexusmq stats shows what and why). Resume it when the reason is dealt with: nexusmq resume billing."
               runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqentitypaused"
+
+  # Webhook failing: retries and no success for 10 minutes fires; a webhook that also succeeds, or does nothing, does not.
+  - interval: 1m
+    input_series:
+      - series: 'nexusmq_webhook_deliveries_total{instance="n1",entity="orders",result="ok"}'
+        values: '5x40'
+      - series: 'nexusmq_webhook_deliveries_total{instance="n1",entity="orders",result="retry"}'
+        values: '0+2x40'
+      - series: 'nexusmq_webhook_deliveries_total{instance="n1",entity="orders",result="rejected"}'
+        values: '0x40'
+      - series: 'nexusmq_webhook_deliveries_total{instance="n1",entity="mixed",result="ok"}'
+        values: '0+1x40'
+      - series: 'nexusmq_webhook_deliveries_total{instance="n1",entity="mixed",result="retry"}'
+        values: '0+1x40'
+      - series: 'nexusmq_webhook_deliveries_total{instance="n1",entity="quiet",result="ok"}'
+        values: '3x40'
+      - series: 'nexusmq_webhook_deliveries_total{instance="n1",entity="quiet",result="retry"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NexusMQWebhookFailing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: NexusMQWebhookFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, entity: orders }
+            exp_annotations:
+              summary: "orders's webhook keeps failing"
+              description: "No request to the webhook of orders has succeeded for 10 minutes while some failed. Messages are retried with back-off and dead-lettered after the last try. nexusmq webhooks shows the last error."
+              runbook_url: "https://github.com/engkhkh/NexusMQ/blob/main/docs/RUNBOOK.md#nexusmqwebhookfailing"

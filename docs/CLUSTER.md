@@ -242,6 +242,7 @@ home page, and Jaeger (http://localhost:16686) for traces of traced sends (see "
 | NexusMQEntityNearlyFull | an entity has been at 80% or more of its message or byte limit for 5 minutes |
 | NexusMQEntityOverflowing | a full entity refused sends or removed old messages in the last 10 minutes |
 | NexusMQEntityPaused | an entity was paused (`nexusmq pause`) over an hour ago and is still paused |
+| NexusMQWebhookFailing | requests to an entity's webhook keep failing and none succeeded for 10 minutes |
 | NexusMQBackupTooOld | scheduled backups are on, but the newest one is over two intervals old (10 minutes) |
 
 ### Getting alerts to people (Alertmanager)
