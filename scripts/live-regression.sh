@@ -186,6 +186,15 @@ if want cli; then
   check "the topology hides the secret" bash -c "curl -s localhost:5700/api/topology | grep -q '\"secret\":\"\*\*\*\"'"
   check "metrics count the webhook" bash -c "curl -s localhost:5700/api/metrics | grep -q 'nexusmq_webhook_deliveries_total{entity=\"clihook\",result=\"ok\"} 1'"
   check "remove the webhook" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 webhook clihook remove | grep -q 'no longer pushes' && dotnet '$CLI_DLL' --url http://localhost:5700 webhooks | grep -q 'No webhooks'"
+  cli "${C[@]}" create queue cliarch >/dev/null
+  check "turn archiving on" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 archive cliarch set --keep 2d | grep -q 'keeps every completed message for 2d'"
+  for c in A B A; do cli "${C[@]}" send cliarch "order-$c" --prop customerId=$c >/dev/null; cli "${C[@]}" receive cliarch >/dev/null; done
+  check "the archive holds the completed messages" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 archive cliarch | grep -q 'Archive: 3 message(s)'"
+  check "archived messages can be searched" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 search 'cliarch/\$archive' \"customerId = 'A'\" | grep -q '2 match(es)'"
+  check "a replay dry run counts" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 replay cliarch --from 1h --filter \"customerId = 'A'\" --dry-run | grep -q '2 archived message(s) match; would replay 2 to cliarch'"
+  check "replay sends them again" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 replay cliarch --filter \"customerId = 'A'\" | grep -q 'Replayed 2 of 2 to cliarch' && dotnet '$CLI_DLL' --url http://localhost:5700 peek cliarch | grep -c order-A | grep -q 2"
+  check "an archive cannot be received from" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 receive 'cliarch/\$archive' 2>&1 | grep -q 'is an archive'"
+  check "metrics count archived messages" bash -c "curl -s localhost:5700/api/metrics | grep -q 'nexusmq_entity_archived_messages{entity=\"cliarch\",kind=\"queue\"} 3'"
   cli "${C[@]}" create queue cliconsumed >/dev/null
   cli "${C[@]}" send cliconsumed waiting >/dev/null
   check "consumers lists a queue waiting with no consumer" bash -c "dotnet '$CLI_DLL' --url http://localhost:5700 consumers | grep -A20 'no consumer' | grep -q 'cliconsumed: 1'"

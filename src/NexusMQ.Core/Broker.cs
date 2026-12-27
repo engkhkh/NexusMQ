@@ -110,6 +110,7 @@ public sealed partial class Broker : IDisposable
         if (!Enum.IsDefined(options.Overflow))
             throw new NexusException(NexusErrorCode.BadRequest, "Overflow must be RejectNew, DropOldest or DeadLetterOldest.");
         if (options.Webhook is { } hook) ValidateWebhook(hook, options);
+        if (options.Archive is { } archive) ValidateArchive(archive);
         if (!Enum.IsDefined(options.Status))
             throw new NexusException(NexusErrorCode.BadRequest, "Status must be Active, SendDisabled, ReceiveDisabled or Disabled.");
         if (options.MaxPriority is < 0 or > 255)
@@ -139,8 +140,66 @@ public sealed partial class Broker : IDisposable
         var o = incoming.Copy();
         (o.Status, o.StatusChangedUtc, o.StatusReason) = (current.Status, current.StatusChangedUtc, current.StatusReason);
         o.Webhook = current.Webhook?.Copy();
+        o.Archive = current.Archive?.Copy();
         return o;
     }
+
+    // ================================================================ archive and replay
+
+    public const string ArchiveSuffix = "/$archive";
+
+    /// <summary>
+    /// Keep every completed message of a queue or subscription in <c>entity/$archive</c> (null stops archiving; what is archived
+    /// stays until its retention ends, or purge it). Archived copies can be peeked, searched and replayed, not received.
+    /// </summary>
+    public QueueOptions SetArchive(string path, ArchiveOptions? archive)
+    {
+        var trimmed = path.Trim('/');
+        if (trimmed.EndsWith(DeadLetterSuffix, StringComparison.OrdinalIgnoreCase) || trimmed.EndsWith(ArchiveSuffix, StringComparison.OrdinalIgnoreCase))
+            throw new NexusException(NexusErrorCode.BadRequest, "Archive the entity itself, not its dead-letter queue or archive.");
+        if (archive is not null) ValidateArchive(archive);
+        lock (_topologyGate)
+        {
+            var (entity, definition) = FindQueueOrSubscriptionUnsafe(trimmed);
+            var o = entity.Options.Copy();
+            o.Archive = archive?.Copy();
+            entity.Options = o;
+            if (definition is not null) definition.Options = o;
+            SaveTopologyUnsafe();
+            return o;
+        }
+    }
+
+    private static void ValidateArchive(ArchiveOptions a)
+    {
+        if (a.Retention < TimeSpan.FromMinutes(1) || a.Retention > TimeSpan.FromDays(365))
+            throw new NexusException(NexusErrorCode.BadRequest, "Archive retention must be 1 minute to 365 days.");
+        if (a.MaxMessages is < 1 or > 10_000_000)
+            throw new NexusException(NexusErrorCode.BadRequest, "Archive MaxMessages must be 1 to 10,000,000.");
+    }
+
+    /// <summary>
+    /// Send archived messages again: those archived in [<paramref name="from"/>, <paramref name="until"/>) that match
+    /// <paramref name="filter"/> (any of them may be left out), to <paramref name="to"/> (default: the entity they were archived
+    /// from). Copies get a new MessageId, so duplicate detection does not drop them; the original id is kept in the property
+    /// <c>nexusmq-original-message-id</c> and <c>nexusmq-replayed</c> is "true". The archive keeps its copies. Dry run, upTo and
+    /// max as for the other bulk actions.
+    /// </summary>
+    public BulkResult Replay(string path, DateTimeOffset? from = null, DateTimeOffset? until = null, string? filter = null,
+        string? to = null, long? upTo = null, bool dryRun = false, int max = 10_000)
+    {
+        var trimmed = path.Trim('/');
+        if (trimmed.EndsWith(ArchiveSuffix, StringComparison.OrdinalIgnoreCase)) trimmed = trimmed[..^ArchiveSuffix.Length];
+        if (from is { } f && until is { } u && u <= f) throw new NexusException(NexusErrorCode.BadRequest, "until must be after from.");
+        var parts = new List<string>();
+        if (from is { } a) parts.Add($"sys.ArchivedAtUtc >= '{SqlTime(a)}'");
+        if (until is { } b) parts.Add($"sys.ArchivedAtUtc < '{SqlTime(b)}'");
+        if (!string.IsNullOrWhiteSpace(filter)) parts.Add($"({filter})");
+        if (parts.Count == 0) parts.Add("sys.SequenceNumber >= 0");
+        return ApplyToMatchingCore(trimmed + ArchiveSuffix, string.Join(" AND ", parts), BulkAction.Resend, to ?? trimmed, upTo, dryRun, max, replay: true);
+    }
+
+    private static string SqlTime(DateTimeOffset t) => t.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
 
     // ================================================================ webhooks
 
@@ -609,6 +668,8 @@ public sealed partial class Broker : IDisposable
         var trimmed = path.Trim('/');
         var deadLetter = trimmed.EndsWith(DeadLetterSuffix, StringComparison.OrdinalIgnoreCase);
         if (deadLetter) trimmed = trimmed[..^DeadLetterSuffix.Length];
+        var archive = !deadLetter && trimmed.EndsWith(ArchiveSuffix, StringComparison.OrdinalIgnoreCase);
+        if (archive) trimmed = trimmed[..^ArchiveSuffix.Length];
 
         MessageEntity? entity = null;
         lock (_topologyGate)
@@ -622,7 +683,7 @@ public sealed partial class Broker : IDisposable
         }
 
         if (entity is null) throw new NexusException(NexusErrorCode.EntityNotFound, $"Entity '{path}' not found.");
-        return deadLetter ? entity.DeadLetterQueue! : entity;
+        return deadLetter ? entity.DeadLetterQueue! : archive ? entity.Archive! : entity;
     }
 
     // ---------------------------------------------------------------- sessions
@@ -668,12 +729,18 @@ public sealed partial class Broker : IDisposable
     /// topic or "exchanges/name". <paramref name="removeOriginal"/> defaults to true for dead-letter queues (a "move") and
     /// false elsewhere (a "duplicate"). Returns the number of entities that received the copy.
     /// </summary>
-    public int ResendMessage(string path, long sequenceNumber, string? destination = null, bool? removeOriginal = null)
+    public int ResendMessage(string path, long sequenceNumber, string? destination = null, bool? removeOriginal = null) =>
+        ResendMessageCore(path, sequenceNumber, destination, removeOriginal, replay: false);
+
+    internal int ResendMessageCore(string path, long sequenceNumber, string? destination, bool? removeOriginal, bool replay)
     {
         var source = GetEntity(path);
         var original = source.GetMessage(sequenceNumber)
                        ?? throw new NexusException(NexusErrorCode.MessageNotFound, $"Message {sequenceNumber} not found in '{path}'.");
-        destination ??= source.IsDeadLetterQueue ? original.DeadLetterSource ?? path[..^DeadLetterSuffix.Length] : path;
+        destination ??= source.IsDeadLetterQueue ? original.DeadLetterSource ?? path.Trim('/')[..^DeadLetterSuffix.Length]
+            : source.IsArchive ? path.Trim('/')[..^ArchiveSuffix.Length] : path;
+        if (source.IsArchive && removeOriginal == true)
+            throw new NexusException(NexusErrorCode.BadRequest, "Archived copies are not moved: replay them (copies), or let the retention remove them.");
         var move = removeOriginal ?? source.IsDeadLetterQueue;
         if (move && original.State == MessageState.Locked)
             throw new NexusException(NexusErrorCode.BadRequest, $"Message {sequenceNumber} is locked by a receiver and cannot be moved now.");
@@ -683,6 +750,12 @@ public sealed partial class Broker : IDisposable
         copy.ScheduledEnqueueTimeUtc = null;
         copy.ExpiresAtUtc = null;
         copy.DeliveryCount = 0;
+        copy.ArchivedAtUtc = null;
+        if (replay || source.IsArchive)
+        {
+            copy.ApplicationProperties = new(copy.ApplicationProperties) { ["nexusmq-original-message-id"] = original.MessageId, ["nexusmq-replayed"] = "true" };
+            copy.MessageId = Guid.NewGuid().ToString("N");    // so duplicate detection does not drop the replay
+        }
 
         var now = _time.GetUtcNow();
         int delivered;

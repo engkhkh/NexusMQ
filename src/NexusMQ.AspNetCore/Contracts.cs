@@ -68,6 +68,7 @@ public sealed class MessageResponse
     public string? DeadLetterSource { get; init; }
     /// <summary>Set while a failed message waits for its retry delay (it is not delivered before then).</summary>
     public DateTimeOffset? RetryAfterUtc { get; init; }
+    public DateTimeOffset? ArchivedAtUtc { get; init; }
     public Guid? LockToken { get; init; }
     public DateTimeOffset? LockedUntilUtc { get; init; }
 
@@ -93,6 +94,7 @@ public sealed class MessageResponse
         DeadLetterErrorDescription = m.DeadLetterErrorDescription,
         DeadLetterSource = m.DeadLetterSource,
         RetryAfterUtc = m.RetryAfterUtc,
+        ArchivedAtUtc = m.ArchivedAtUtc,
         LockToken = lockToken,
         LockedUntilUtc = lockedUntil
     };

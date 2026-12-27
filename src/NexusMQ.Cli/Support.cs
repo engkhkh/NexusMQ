@@ -211,6 +211,9 @@ internal static class Help
              ... --resend [--to x] | --move --to x | --delete --yes  [--dry-run]   act on every match (dead letters go
                                               back to where they failed by default); a dry run counts first
              ... --reschedule --at <time> | --in 2h | --shift -30m | --now   move scheduled matches to another time
+          nexusmq archive <entity> [set --keep 7d [--max n] | off]       keep completed messages in <entity>/$archive
+          nexusmq replay <entity> [--from 2h|<time>] [--until <time>] [--filter "..."] [--to x] [--dry-run]
+                                              send archived messages again (new ids; peek/search '<entity>/$archive')
           nexusmq webhooks                                              webhooks and how they are doing
           nexusmq webhook <entity> set --endpoint <https://...> [--new-secret | --secret s] [--concurrency 4] [--timeout 10s]
                                               push the entity's messages to that address (POST, signed)

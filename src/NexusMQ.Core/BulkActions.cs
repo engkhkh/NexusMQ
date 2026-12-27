@@ -78,7 +78,11 @@ public sealed partial class Broker
     /// (negative = earlier; a time that has passed delivers them now).
     /// </summary>
     public BulkResult ApplyToMatching(string path, string filter, BulkAction action, string? to = null, long? upTo = null,
-        bool dryRun = false, int max = 10_000, DateTimeOffset? rescheduleAt = null, TimeSpan? shiftBy = null)
+        bool dryRun = false, int max = 10_000, DateTimeOffset? rescheduleAt = null, TimeSpan? shiftBy = null) =>
+        ApplyToMatchingCore(path, filter, action, to, upTo, dryRun, max, rescheduleAt, shiftBy, replay: false);
+
+    internal BulkResult ApplyToMatchingCore(string path, string filter, BulkAction action, string? to, long? upTo, bool dryRun, int max,
+        DateTimeOffset? rescheduleAt = null, TimeSpan? shiftBy = null, bool replay = false)
     {
         if (!Enum.IsDefined(action)) throw new NexusException(NexusErrorCode.BadRequest, "action must be resend, move, delete or reschedule.");
         if (action == BulkAction.Reschedule)
@@ -98,6 +102,12 @@ public sealed partial class Broker
         if (max is < 1 or > MaxBulkMessages) throw new NexusException(NexusErrorCode.BadRequest, $"max must be 1 to {MaxBulkMessages:N0}.");
         var source = GetEntity(path);
         to = string.IsNullOrWhiteSpace(to) ? null : to.Trim('/');
+        if (source.IsArchive)
+        {
+            if (action is BulkAction.Move or BulkAction.Reschedule)
+                throw new NexusException(NexusErrorCode.BadRequest, "From an archive you can replay (resend copies) or delete; archived copies are not moved.");
+            if (action == BulkAction.Resend) { to ??= source.Path[..^ArchiveSuffix.Length]; replay = true; }
+        }
         if (action == BulkAction.Delete && to is not null)
             throw new NexusException(NexusErrorCode.BadRequest, "A delete has no destination.");
         if (action == BulkAction.Move && to is null && !source.IsDeadLetterQueue)
@@ -155,7 +165,7 @@ public sealed partial class Broker
                         if (ResendMessage(source.Path, m.SequenceNumber, to, removeOriginal: true) > 0) done++;
                         break;
                     default:
-                        if (ResendMessage(source.Path, m.SequenceNumber, to) > 0) done++;
+                        if (ResendMessageCore(source.Path, m.SequenceNumber, to, null, replay) > 0) done++;
                         else { failed++; firstError ??= $"'{to ?? source.Path}' did not accept message {m.SequenceNumber} (duplicate detection or no matching route)."; }
                         break;
                 }

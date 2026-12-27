@@ -747,6 +747,32 @@ public sealed class ClusterTests : IDisposable
     }
 
     [Fact]
+    public async Task The_archive_survives_a_leader_change_and_replays_from_the_next_leader()
+    {
+        using var client = new NexusClient(AllUrls, "master");
+        await client.Admin.CreateQueueAsync("kept");
+        await client.Admin.SetArchiveAsync("kept", new NexusArchiveOptions());
+        var receiver = client.CreateReceiver("kept");
+        for (var i = 0; i < 5; i++)
+        {
+            await client.CreateSender("kept").SendMessageAsync(new NexusMessage($"k{i}"));
+            await receiver.CompleteMessageAsync((await receiver.ReceiveMessagesAsync(1, TimeSpan.FromSeconds(5)))[0]);
+        }
+        Kill(await LeaderId());
+        await LeaderId();
+        NexusArchiveSummary? s = null;
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (s is null && DateTime.UtcNow < until)
+        {
+            try { s = await client.Admin.GetArchiveAsync("kept"); }
+            catch (NexusClientException) { await Task.Delay(200); }
+        }
+        Assert.Equal((true, 5), (s!.Archiving, s.Count));
+        Assert.Equal(5, (await client.Admin.ReplayAsync("kept")).Done);
+        Assert.Equal(5, (await receiver.PeekMessagesAsync(10)).Count);
+    }
+
+    [Fact]
     public async Task Restarted_node_catches_up()
     {
         var leader = await LeaderId();

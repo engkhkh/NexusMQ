@@ -28,6 +28,7 @@ public static class PrometheusExporter
         ("nexusmq_entity_deferred_messages", "Deferred messages.", s => s.Deferred),
         ("nexusmq_entity_deadletter_messages", "Messages in the dead-letter queue.", s => s.DeadLetter),
         ("nexusmq_entity_locked_sessions", "Sessions locked by receivers.", s => s.LockedSessions),
+        ("nexusmq_entity_archived_messages", "Completed messages kept in the entity's archive for replay.", s => s.Archived),
         ("nexusmq_entity_send_paused", "1 when the entity is paused for sends (new messages refused).",
             s => s.Status is EntityStatus.SendDisabled or EntityStatus.Disabled ? 1 : 0),
         ("nexusmq_entity_receive_paused", "1 when the entity is paused for receives (nothing delivered).",

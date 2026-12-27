@@ -484,6 +484,63 @@ try
             break;
         }
 
+        case "archive":
+        {
+            // nexusmq archive <entity>                          what the archive holds
+            // nexusmq archive <entity> set --keep 7d [--max 1000000]
+            // nexusmq archive <entity> off
+            var entity = a.Required("entity");
+            switch (a.Next())
+            {
+                case null:
+                {
+                    var s = await admin.GetArchiveAsync(entity, cts.Token);
+                    if (json) { Out.Json(s, jsonOut); break; }
+                    var keep = s.Archiving ? $"keeps completed messages for {Until(s.Retention!.Value)} (at most {s.MaxMessages:N0})" : "is not archiving";
+                    Console.WriteLine($"{s.Entity} {keep}. Archive: {s.Count:N0} message(s)"
+                        + (s.Count > 0 ? $", completed {s.OldestUtc!.Value.ToLocalTime():yyyy-MM-dd HH:mm} – {s.NewestUtc!.Value.ToLocalTime():yyyy-MM-dd HH:mm} (local)." : "."));
+                    if (s.Count > 0) Console.WriteLine($"  Look: nexusmq peek '{s.Entity}/$archive'   Replay: nexusmq replay {s.Entity} --from 1h --dry-run");
+                    break;
+                }
+                case "set":
+                {
+                    var keep = ParseDuration(a.Opt("keep") ?? "7d", "--keep");
+                    await admin.SetArchiveAsync(entity, new NexusArchiveOptions { Retention = keep, MaxMessages = int.Parse(a.Opt("max") ?? "1000000") }, cts.Token);
+                    Console.WriteLine($"{entity} now keeps every completed message for {Until(keep)} in {entity}/$archive.");
+                    break;
+                }
+                case "off":
+                    await admin.RemoveArchiveAsync(entity, cts.Token);
+                    Console.WriteLine($"{entity} no longer archives; what {entity}/$archive holds stays until its retention ends (purge it to remove it now).");
+                    break;
+                default: throw new CliException("Use: nexusmq archive <entity> [set --keep 7d [--max n] | off]");
+            }
+            break;
+        }
+
+        case "replay":
+        {
+            // nexusmq replay <entity> [--from <time|2h>] [--until <time|30m>] [--filter "..."] [--to x] [--dry-run]
+            var entity = a.Required("entity");
+            var from = TimeOrAgo(a.Opt("from"), "--from");
+            var until = TimeOrAgo(a.Opt("until"), "--until");
+            var filter = a.Opt("filter");
+            var to = a.Opt("to");
+            var dry = await admin.ReplayAsync(entity, from, until, filter, to, dryRun: true, ct: cts.Token);
+            var where = to ?? entity;
+            if (a.Has("dry-run") || dry.Done == 0)
+            {
+                if (json) { Out.Json(dry, jsonOut); break; }
+                Console.WriteLine($"{dry.Matched} archived message(s) match; would replay {dry.Done} to {where}{(dry.More ? " (more after these: run again)" : "")}.");
+                break;
+            }
+            var r = await admin.ReplayAsync(entity, from, until, filter, to, upTo: dry.UpTo, ct: cts.Token);
+            if (json) { Out.Json(r, jsonOut); break; }
+            Console.WriteLine($"Replayed {r.Done} of {r.Matched} to {where}{(r.Failed > 0 ? $", {r.Failed} failed: {r.FirstError}" : "")}{(r.More ? " (more may match: run again)" : "")}.");
+            if (r.Failed > 0) return 1;
+            break;
+        }
+
         case "webhooks":
         {
             var hooks = await admin.GetWebhooksAsync(cts.Token);
@@ -765,6 +822,16 @@ static DateTimeOffset? When(Args a)
         return DateTimeOffset.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var at)
             ? at : throw new CliException($"--at '{t}' is not a time: use e.g. 2026-12-24T09:00 (local) or 2026-12-24T06:00Z.");
     return null;
+}
+
+// --from 2026-12-27T08:00 (local unless Z/+03:00) or --from 2h (two hours ago)
+static DateTimeOffset? TimeOrAgo(string? text, string option)
+{
+    if (string.IsNullOrWhiteSpace(text)) return null;
+    if (char.IsDigit(text[^1]) is false && !text.Contains('T') && !text.Contains('-'))
+        return DateTimeOffset.UtcNow - ParseDuration(text, option);
+    return DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var t)
+        ? t : throw new CliException($"{option} '{text}' is not a time: use e.g. 2026-12-27T08:00 (local), 2026-12-27T05:00Z, or 2h (ago).");
 }
 
 static string Until(TimeSpan t) => t <= TimeSpan.Zero ? "now" : t.TotalSeconds < 90 ? $"{t.TotalSeconds:0}s" : t.TotalMinutes < 90 ? $"{t.TotalMinutes:0}m"

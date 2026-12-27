@@ -64,6 +64,8 @@ public sealed class BrokerMessage
     /// so a server that does not know this field (before 1.32) simply delivers it at once.
     /// </summary>
     public DateTimeOffset? RetryAfterUtc { get; set; }
+    /// <summary>In an archive (<c>entity/$archive</c>): when the message was completed and archived.</summary>
+    public DateTimeOffset? ArchivedAtUtc { get; set; }
 
     /// <summary>Cluster mode: the Raft log index that must be committed before this message may be delivered (0 = none).</summary>
     internal long RequiredCommitIndex { get; set; }
@@ -90,7 +92,7 @@ public sealed class BrokerMessage
         DeadLetterReason = DeadLetterReason,
         DeadLetterErrorDescription = DeadLetterErrorDescription,
         DeadLetterSource = DeadLetterSource,
-        RetryAfterUtc = RetryAfterUtc
+        RetryAfterUtc = RetryAfterUtc, ArchivedAtUtc = ArchivedAtUtc
     };
 }
 
@@ -139,6 +141,20 @@ public sealed class WebhookOptions
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
 
     public WebhookOptions Copy() => (WebhookOptions)MemberwiseClone();
+}
+
+/// <summary>
+/// Keep a copy of every completed message of a queue or subscription in <c>entity/$archive</c> for <see cref="Retention"/>, so it
+/// can be looked at (peek, search) and replayed (<see cref="Broker.Replay"/>) after it was processed.
+/// </summary>
+public sealed class ArchiveOptions
+{
+    /// <summary>How long a completed message is kept (1 minute – 365 days).</summary>
+    public TimeSpan Retention { get; set; } = TimeSpan.FromDays(7);
+    /// <summary>At most this many archived messages (oldest go first); 1 – 10,000,000.</summary>
+    public int MaxMessages { get; set; } = 1_000_000;
+
+    public ArchiveOptions Copy() => (ArchiveOptions)MemberwiseClone();
 }
 
 /// <summary>Whether a queue or subscription accepts messages and delivers them (like Azure Service Bus entity status).</summary>
@@ -214,7 +230,13 @@ public sealed class QueueOptions
     /// </summary>
     public WebhookOptions? Webhook { get; set; }
 
-    internal QueueOptions Copy() { var o = (QueueOptions)MemberwiseClone(); o.Webhook = Webhook?.Copy(); return o; }
+    /// <summary>
+    /// Keep completed messages for replay (<see cref="ArchiveOptions"/>). Set with <see cref="Broker.SetArchive"/>; like the
+    /// webhook, declaring the entity again keeps it.
+    /// </summary>
+    public ArchiveOptions? Archive { get; set; }
+
+    internal QueueOptions Copy() { var o = (QueueOptions)MemberwiseClone(); o.Webhook = Webhook?.Copy(); o.Archive = Archive?.Copy(); return o; }
     internal bool SendPaused => Status is EntityStatus.SendDisabled or EntityStatus.Disabled;
     internal bool ReceivePaused => Status is EntityStatus.ReceiveDisabled or EntityStatus.Disabled;
 }
@@ -320,6 +342,8 @@ public sealed class EntityStats
     public int Scheduled { get; init; }
     public int Deferred { get; init; }
     public int DeadLetter { get; init; }
+    /// <summary>Completed messages kept in the entity's archive (<c>entity/$archive</c>) for replay.</summary>
+    public int Archived { get; init; }
     /// <summary>Sessions currently locked by a receiver.</summary>
     public int LockedSessions { get; init; }
     public long TotalEnqueued { get; init; }

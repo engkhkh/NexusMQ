@@ -104,6 +104,9 @@ Set `NEXUSMQ_URL` and `NEXUSMQ_KEY` (or pass `--url` / `--key`). Run `nexusmq he
   `sys.State`, `sys.EnqueuedTimeUtc`, `sys.DeadLetterReason`, `sys.Body LIKE '%…%'` and more, without locking anything; pages
   through large queues and works on followers too. Then act on every match: `--resend` (dead letters go back to where they
   failed), `--move --to review` or `--delete --yes`, after a dry run, also from the dashboard and `ApplyToMatchingAsync`.
+- **Archive and replay:** `nexusmq archive orders set --keep 7d` keeps every completed message in `orders/$archive`; peek or
+  search it, then `nexusmq replay orders --from 2h --filter "region = 'eu'"` sends them again as new messages (also to another
+  queue with `--to`). `SetArchiveAsync` / `ReplayAsync` in code, an **archive** button in the dashboard.
 - **Webhooks:** `nexusmq webhook orders set --endpoint https://service/hooks/orders --new-secret` and the server POSTs every
   message there (signed with HMAC-SHA256, retried with back-off, dead-lettered with the endpoint's answer), so services without a
   NexusMQ client can consume. `nexusmq webhooks`, the dashboard panel, metrics, the doctor and an alert show how it goes;

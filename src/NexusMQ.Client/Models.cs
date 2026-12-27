@@ -75,6 +75,8 @@ public sealed class NexusReceivedMessage
     public string? DeadLetterSource { get; init; }
     /// <summary>Peek: set while a failed message waits for its retry delay (it is not delivered before then).</summary>
     public DateTimeOffset? RetryAfterUtc { get; init; }
+    /// <summary>In an archive (entity/$archive): when the message was completed and archived.</summary>
+    public DateTimeOffset? ArchivedAtUtc { get; init; }
     public Guid? LockToken { get; init; }
     public DateTimeOffset? LockedUntilUtc { get; set; }
 
@@ -142,6 +144,28 @@ public sealed class NexusWebhookStatus
     public DateTimeOffset? LastFailureUtc { get; init; }
     public string? LastError { get; init; }
     public int? LastStatusCode { get; init; }
+}
+
+/// <summary>Keep completed messages for replay (<see cref="NexusAdminClient.SetArchiveAsync"/>).</summary>
+public sealed class NexusArchiveOptions
+{
+    /// <summary>How long a completed message is kept (1 minute – 365 days).</summary>
+    public TimeSpan Retention { get; set; } = TimeSpan.FromDays(7);
+    /// <summary>At most this many (the oldest go first).</summary>
+    public int MaxMessages { get; set; } = 1_000_000;
+}
+
+/// <summary>What an entity's archive holds.</summary>
+public sealed class NexusArchiveSummary
+{
+    public string Entity { get; init; } = "";
+    /// <summary>Completed messages are being archived now.</summary>
+    public bool Archiving { get; init; }
+    public TimeSpan? Retention { get; init; }
+    public int? MaxMessages { get; init; }
+    public int Count { get; init; }
+    public DateTimeOffset? OldestUtc { get; init; }
+    public DateTimeOffset? NewestUtc { get; init; }
 }
 
 /// <summary>An entity's scheduled messages by due time (<see cref="NexusSender.GetScheduledMessagesAsync"/>).</summary>
@@ -289,6 +313,8 @@ public sealed class NexusEntityStats
     public int Retrying { get; init; }
     public int Deferred { get; init; }
     public int DeadLetter { get; init; }
+    /// <summary>Completed messages kept in the entity's archive (entity/$archive) for replay.</summary>
+    public int Archived { get; init; }
     public int LockedSessions { get; init; }
     public long TotalEnqueued { get; init; }
     public long TotalCompleted { get; init; }

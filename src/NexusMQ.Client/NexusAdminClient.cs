@@ -83,6 +83,34 @@ public sealed class NexusAdminClient
             + (upTo is null ? "" : $"&upTo={upTo}") + $"&dryRun={(dryRun ? "true" : "false")}&max={max}", null, ct);
 
     /// <summary>
+    /// Keep a copy of every completed message of a queue or subscription in "entity/$archive" for the retention period, to peek,
+    /// search (receiver for "entity/$archive") and replay later. Declaring the entity again keeps it. Needs Manage.
+    /// </summary>
+    public Task SetArchiveAsync(string entityPath, NexusArchiveOptions archive, CancellationToken ct = default) =>
+        _client.SendAsync<System.Text.Json.JsonElement>(HttpMethod.Put, $"api/archive/settings/{NexusClient.Encode(entityPath)}", archive, ct);
+
+    /// <summary>Stop archiving; what is archived stays until its retention ends (purge "entity/$archive" to remove it now).</summary>
+    public Task RemoveArchiveAsync(string entityPath, CancellationToken ct = default) =>
+        _client.SendAsync<bool>(HttpMethod.Delete, $"api/archive/settings/{NexusClient.Encode(entityPath)}", null, ct);
+
+    /// <summary>Whether the entity archives, and how many copies its archive holds from when to when. Needs Listen.</summary>
+    public Task<NexusArchiveSummary> GetArchiveAsync(string entityPath, CancellationToken ct = default) =>
+        _client.SendAsync<NexusArchiveSummary>(HttpMethod.Get, $"api/archive/summary/{NexusClient.Encode(entityPath)}", null, ct);
+
+    /// <summary>
+    /// Send archived messages again: those archived from <paramref name="from"/> until <paramref name="until"/> that match
+    /// <paramref name="filter"/> (all optional), to <paramref name="to"/> (default: the entity itself). Copies get a new MessageId
+    /// (the original is in the property nexusmq-original-message-id; nexusmq-replayed = "true"); the archive keeps its copies.
+    /// Dry run first and pass its UpTo, as for the other bulk actions. Needs Manage (and Manage on <paramref name="to"/>).
+    /// </summary>
+    public Task<NexusBulkResult> ReplayAsync(string entityPath, DateTimeOffset? from = null, DateTimeOffset? until = null, string? filter = null,
+        string? to = null, long? upTo = null, bool dryRun = false, int max = 10_000, CancellationToken ct = default) =>
+        _client.SendAsync<NexusBulkResult>(HttpMethod.Post, $"api/replay/{NexusClient.Encode(entityPath)}?dryRun={(dryRun ? "true" : "false")}&max={max}"
+            + (from is { } f ? "&from=" + Uri.EscapeDataString(f.ToString("O")) : "") + (until is { } u ? "&until=" + Uri.EscapeDataString(u.ToString("O")) : "")
+            + (string.IsNullOrWhiteSpace(filter) ? "" : "&filter=" + Uri.EscapeDataString(filter)) + (to is null ? "" : "&to=" + Uri.EscapeDataString(to))
+            + (upTo is null ? "" : $"&upTo={upTo}"), null, ct);
+
+    /// <summary>
     /// Push every message of a queue or subscription to an HTTP endpoint, for services without a NexusMQ client. The server
     /// that serves clients (the leader in a cluster) POSTs each message: body as is, properties in headers (X-NexusMQ-Message
     /// holds them as JSON), signed with <see cref="NexusWebhookOptions.Secret"/>. 2xx completes, 4xx (but 408/429) dead-letters

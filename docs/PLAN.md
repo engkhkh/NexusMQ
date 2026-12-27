@@ -806,6 +806,35 @@ direction (the sandbox has no `tc netem`). Only changes that measured better bec
   endpoint's words, timeouts, at most `MaxConcurrency` at once, pause, re-declare, removal, validation, rights, consumers and the
   doctor; a cluster whose next leader takes over delivery; CLI regression with a Python receiver. 425 tests.
 
+## Archive and replay (Phase 39, 1.38)
+- `QueueOptions.Archive` (`ArchiveOptions`: `Retention` 1 minute–365 days, default 7 days; `MaxMessages` 1–10,000,000, default
+  1,000,000) on queues and subscriptions, set with `Broker.SetArchive(path, options | null)`; like the webhook and the pause it is
+  kept when an app declares the entity again.
+- Every queue and subscription has an archive sub-entity `entity/$archive` next to its dead-letter queue. When archiving is on,
+  a completed message (complete, or receive-and-delete) is copied there with `ArchivedAtUtc` and an expiry of now + retention;
+  beyond `MaxMessages` the oldest copy goes. Abandoned, dead-lettered, deleted, purged and expired messages are not archived (they
+  were not processed). Expired copies are dropped by the sweep, never dead-lettered. Turning archiving off keeps what is there
+  until its retention ends. Stored like any entity: kept on restart, replicated in a cluster, in backups, deleted with its entity.
+- An archive can be peeked, searched (`sys.ArchivedAtUtc` is new in the filter language) and have single messages resent, purged
+  or deleted; receiving from it and sending to it are refused, and so is moving out of it.
+- `Broker.Replay(path, from, until, filter, to, upTo, dryRun, max)`: archived in `[from, until)` and matching the filter, resent
+  as copies to `to` (default the entity itself) through the bulk machinery (dry run, `upTo`, locked/failed counts). Copies get a
+  new `MessageId` (so duplicate detection does not drop a replay) with `nexusmq-original-message-id` and `nexusmq-replayed: true`,
+  delivery count 0; the archive keeps its copies. Bulk resend from an archive is a replay too.
+- Stats `Archived` (also on a follower's copy); metric `nexusmq_entity_archived_messages`.
+- HTTP `PUT|DELETE /api/archive/settings/{**path}` (Manage), `GET /api/archive/summary/{**path}` (Listen: archiving, retention,
+  count, oldest and newest), `POST /api/replay/{**path}?from=&until=&filter=&to=&upTo=&dryRun=&max=` (Manage on the entity and on
+  `to`). Client `Admin.SetArchiveAsync`, `RemoveArchiveAsync`, `GetArchiveAsync`, `ReplayAsync`; `NexusReceivedMessage.ArchivedAtUtc`.
+  CLI `nexusmq archive <entity> [set --keep 7d [--max n] | off]`, `nexusmq replay <entity> [--from 2h|<time>] [--until …]
+  [--filter "…"] [--to x] [--dry-run]` (dry run, then exactly those). Dashboard: an **archive (N)** button per entity opens the
+  archive in the message browser (an **Archived** tag with when), where search and **resend matches** replay, in both languages.
+- Tests: only completed messages archived and only when on, not receivable or sendable, searchable, retention and the cap (dropped,
+  not dead-lettered), replay by time and filter to the entity and elsewhere with new ids past duplicate detection, settings
+  checked, kept on re-declare and restart, a follower's count, metrics, archiving off keeps old copies, deleting the queue deletes
+  its archive (sabotage: receive-and-delete not archived, no retention, replays keeping ids, re-declare dropping it, the archive
+  outliving its queue); over HTTP with a processor (archived, searched, replayed back to it), time ranges, destinations and
+  rights; a cluster whose next leader has the archive and replays it; CLI regression. 433 tests.
+
 ## Packaging
 `NexusMQ.Core`, `NexusMQ.Client` and `NexusMQ.AspNetCore` are NuGet packages (`pack.ps1` → `nupkg/`).
 See `docs/USING-IN-YOUR-PROJECT.md`.
@@ -868,6 +897,9 @@ See `docs/USING-IN-YOUR-PROJECT.md`.
   the API, client, CLI and dashboard.
 - **Phase 38 (done)**: webhook delivery: queues and subscriptions push to an HTTP endpoint (signed, retried with back-off,
   dead-lettered with the endpoint's answer), status in the API, CLI, dashboard, metrics, doctor and an alert.
-- **Phase 39 (next)**: message archive and replay: keep completed messages of chosen entities for a retention period, and replay
-  a time range (or a filter) to the same or another entity, in the API, CLI and dashboard.
+- **Phase 39 (done)**: archive and replay: completed messages kept per entity for a retention period, searchable, and replayed by
+  time range and filter to the entity or elsewhere, in the API, client, CLI and dashboard.
+- **Phase 40 (next)**: hardening the cluster tests: four different cluster tests each failed once under load in phases 36–38 and
+  passed when run again. Find what each waits for (elections, contact windows, reconnects), make them wait on conditions rather
+  than fixed times, and run the cluster tests several times in CI so a rare failure shows up before a release.
 - **Later**: a published benchmark on proper hardware.

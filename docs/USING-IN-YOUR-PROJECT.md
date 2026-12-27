@@ -229,6 +229,27 @@ Reading groups needs **Listen** on the entity; resending or deleting a group nee
 same with `nexusmq deadletters orders` and `nexusmq deadletters orders resend <group> [--dry-run]`; the dashboard shows the groups
 above the messages when you click **DLQ**. Prometheus gets `nexusmq_messages_deadlettered_by_reason_total{entity,reason}`.
 
+## Archive and replay: process messages again later
+
+Keep a copy of every message once it is completed, then send any of them again: after fixing a bug in a consumer, to fill a new
+service, or to rebuild a read model. Set it once (Manage); apps declaring the queue later keep it:
+```powershell
+nexusmq archive orders set --keep 7d                         # completed messages go to orders/$archive for 7 days
+nexusmq archive orders                                       # how many, from when to when
+nexusmq search 'orders/$archive' "customerId = 'C-17'"       # look before replaying
+nexusmq replay orders --from 2h --filter "region = 'eu'" --dry-run
+nexusmq replay orders --from 2026-12-27T08:00 --until 2026-12-27T09:00 --to orders-rebuild
+```
+```csharp
+await client.Admin.SetArchiveAsync("orders", new NexusArchiveOptions { Retention = TimeSpan.FromDays(7) });
+var dry = await client.Admin.ReplayAsync("orders", from: DateTimeOffset.UtcNow.AddHours(-2), filter: "region = 'eu'", dryRun: true);
+await client.Admin.ReplayAsync("orders", from: DateTimeOffset.UtcNow.AddHours(-2), filter: "region = 'eu'", upTo: dry.UpTo);
+```
+Replayed messages are new messages: a new `MessageId` (so duplicate detection lets them in), the original in the property
+`nexusmq-original-message-id`, and `nexusmq-replayed` = `"true"`, so a handler can tell (and stay idempotent). Only completed
+messages are archived; failures are in the dead-letter queue. The archive counts as `Archived` in the stats and
+`nexusmq_entity_archived_messages`.
+
 ## Webhooks: deliver to a service without a NexusMQ client
 
 The server can POST every message of a queue or subscription to an HTTP endpoint, so any service (Node, Python, a SaaS) can

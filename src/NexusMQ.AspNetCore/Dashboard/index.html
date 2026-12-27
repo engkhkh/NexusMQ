@@ -261,6 +261,8 @@ const AR = {
   'Purge all messages in {0}?': 'حذف كل الرسائل في {0}؟',
   "Filter, e.g. customerId = 'C-17' or sys.DeliveryCount > 2": "فلتر، مثلاً customerId = 'C-17' أو sys.DeliveryCount > 2",
   'search': 'بحث', 'clear': 'مسح',
+  'Replay {0} archived message(s) to {1} (as new messages)': 'إعادة تشغيل {0} رسالة مؤرشفة إلى {1} (كرسائل جديدة)', 'archive': 'الأرشيف', 'Archived': 'مؤرشفة', 'completed {0}': 'اكتملت {0}',
+  'Completed messages kept for replay: search them, then resend matches to replay': 'رسائل مكتملة محفوظة لإعادة التشغيل: ابحث فيها ثم «إعادة النتائج» لإعادة تشغيلها',
   'Webhooks': 'الويب هوك (Webhooks)', 'Endpoint': 'العنوان', 'Retried': 'أُعيدت', 'Rejected': 'رُفضت', 'Last success': 'آخر نجاح', 'Last error': 'آخر خطأ',
   'Requests are not signed': 'الطلبات غير موقّعة', 'unsigned': 'غير موقّع', 'delivering': 'يُسلِّم', 'idle': 'خامل', 'failing': 'يفشل', 'paused': 'موقوف',
   'reschedule matches': 'إعادة جدولة النتائج', 'Show what is scheduled, by due time': 'عرض الرسائل المجدولة حسب موعدها',
@@ -479,7 +481,7 @@ async function refresh() {
       <td class="num">${s.active}${s.retrying ? ` <span class="muted" title="${t('{0} failed message(s) waiting to retry', s.retrying)}">+${s.retrying}↻</span>` : ''}</td><td class="num">${stale ? dash : s.locked}</td><td class="num">${s.scheduled ? `<a href="#" data-path="${esc(s.path)}" onclick="event.preventDefault(); scheduledView(this.dataset.path)" title="${t('Show what is scheduled, by due time')}">${s.scheduled}</a>` : 0}</td><td class="num">${s.deferred}</td>
       <td class="num ${s.deadLetter ? 'dl' : ''}">${s.deadLetter}</td><td class="num">${stale ? dash : s.lockedSessions}</td><td class="num">${consCell(s)}</td><td class="num">${stale ? dash : fullCell(s)}</td><td class="num">${stale ? dash : rate(s, 'in')}</td><td class="num">${stale ? dash : rate(s, 'out')}</td><td class="num">${stale ? dash : s.totalEnqueued}</td>
       <td class="actions"><button class="ghost" data-path="${esc(s.path)}" onclick="peek(this.dataset.path)">${t('peek')}</button> <button class="ghost" data-path="${esc(s.path)}/$deadletter" onclick="peek(this.dataset.path)">${t('DLQ')}</button>
-      ${stale ? '' : `<button class="ghost" data-path="${esc(s.path)}" onclick="resubmit(this.dataset.path)">${t('resubmit DLQ')}</button> <button class="ghost" data-path="${esc(s.path)}" onclick="purge(this.dataset.path)">${t('purge')}</button> ${pauseButton(s)}`}</td></tr>`).join('')
+      ${stale ? '' : `<button class="ghost" data-path="${esc(s.path)}" onclick="resubmit(this.dataset.path)">${t('resubmit DLQ')}</button> <button class="ghost" data-path="${esc(s.path)}" onclick="purge(this.dataset.path)">${t('purge')}</button> ${pauseButton(s)}`}${s.archived ? ` <button class="ghost" data-path="${esc(s.path)}" onclick="peek(this.dataset.path + '/$archive')" title="${t('Completed messages kept for replay: search them, then resend matches to replay')}">${t('archive')} (${s.archived})</button>` : ''}</td></tr>`).join('')
       || `<tr><td colspan="14" class="muted">${t('No queues or subscriptions yet.')}</td></tr>`;
     $('exchanges').innerHTML = topo.exchanges.map(e => `<tr><td>${ltr(e.name)}</td><td><span class="tag">${esc(e.type)}</span></td><td>${
       topo.bindings.filter(b => b.exchange.toLowerCase() === e.name.toLowerCase()).map(b => `<bdi>${esc(b.routingKey || '∅')} → ${esc(b.destination)}</bdi>`).join('<br>') || '—'}</td></tr>`).join('')
@@ -613,6 +615,7 @@ async function bulk(action) {
     const what = action === 'reschedule' ? (when.at ? t('Reschedule {0} message(s) to {1}', dry.done, dateTime(when.at)) : t('Move {0} scheduled message(s) by {1}', dry.done, (when.shiftSeconds > 0 ? '+' : '-') + duration(Math.abs(when.shiftSeconds))))
       : action === 'delete' ? t('Delete {0} message(s) for good', dry.done)
       : action === 'move' ? t('Move {0} message(s) to {1}', dry.done, to || t('where they failed'))
+      : currentPath.endsWith('/$archive') ? t('Replay {0} archived message(s) to {1} (as new messages)', dry.done, to || currentPath.slice(0, -'/$archive'.length))
       : isDlq && !to ? t('Send {0} message(s) back to {1}', dry.done, t('where they failed')) : t('Send a copy of {0} message(s) to {1}', dry.done, to || currentPath);
     if (!confirm(`${what}?\n\n${filter}${dry.skippedLocked ? '\n\n' + t('{0} locked message(s) will be skipped.', dry.skippedLocked) : ''}${dry.more ? '\n\n' + t('More may match after these: run it again afterwards.') : ''}`)) return;
     const r = await call('POST', `${base}&upTo=${dry.upTo}`);
@@ -624,7 +627,7 @@ async function renderMsgs(path) {
   $('peekPath').textContent = path; $('peekReload').style.display = ''; $('searchBox').style.display = ''; $('msgDetail').style.display = 'none';
   const isDlq = path.endsWith('/$deadletter');
   $('msgs').innerHTML = currentMsgs.map((m, i) => `<tr>
-    <td>${m.sequenceNumber}</td><td>${m.subject ? `<bdi>${esc(m.subject)}</bdi>` : ''}</td><td>${m.retryAfterUtc ? `<span class="tag" title="${esc(t('delivered again at {0}', dateTime(m.retryAfterUtc)))}">${t('Retrying')}</span>` : `<span class="tag">${t(m.state)}</span>`}${m.priority ? ` <span class="tag" title="${t('priority')}">p${m.priority}</span>` : ''}</td><td class="num">${m.deliveryCount}</td>
+    <td>${m.sequenceNumber}</td><td>${m.subject ? `<bdi>${esc(m.subject)}</bdi>` : ''}</td><td>${m.archivedAtUtc ? `<span class="tag" title="${esc(t('completed {0}', dateTime(m.archivedAtUtc)))}">${t('Archived')}</span> <span class="muted">${sinceAgo(m.archivedAtUtc)}</span>` : m.retryAfterUtc ? `<span class="tag" title="${esc(t('delivered again at {0}', dateTime(m.retryAfterUtc)))}">${t('Retrying')}</span>` : `<span class="tag">${t(m.state)}</span>`}${m.priority ? ` <span class="tag" title="${t('priority')}">p${m.priority}</span>` : ''}</td><td class="num">${m.deliveryCount}</td>
     <td class="${m.deadLetterReason ? 'dl' : ''}">${m.deadLetterReason ? ltr(m.deadLetterReason) : ''}</td>
     <td dir="ltr" style="max-width:260px;overflow:hidden;text-overflow:ellipsis">${esc(decode(m.bodyBase64).slice(0, 80))}</td>
     <td class="actions"><button class="ghost" onclick="showMsg(${i})">${t('view')}</button>${serving ? `

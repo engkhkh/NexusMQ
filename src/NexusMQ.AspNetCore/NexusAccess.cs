@@ -417,6 +417,8 @@ public sealed partial class NexusAuthorizer
         if (route.StartsWith("/scheduled/")) return (NexusRights.Send, V("queue"));
         if (route.StartsWith("/receive/") || route.StartsWith("/settle/") || route.StartsWith("/deferred/")
             || route.StartsWith("/peek/") || route.StartsWith("/search/") || route.StartsWith("/sessions/")) return (NexusRights.Listen, path);
+        if (route.StartsWith("/archive/settings/") || route.StartsWith("/replay/")) return (NexusRights.Manage, path);
+        if (route.StartsWith("/archive/summary/")) return (NexusRights.Listen, path);
         if (route == "/webhooks") return (NexusRights.Monitor, null);
         if (route.StartsWith("/webhooks/")) return (NexusRights.Manage, path);
         if (route == "/consumers") return (NexusRights.Monitor, null);

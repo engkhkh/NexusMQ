@@ -358,6 +358,32 @@ public static class NexusBrokerExtensions
     {
         api.MapGet("/topology", (NexusNode node, HttpContext http) => Broker.RedactSecrets(node.Reads(http).GetTopology())); // no webhook secrets
 
+        // Archive: keep completed messages (entity/$archive) for replay. Settings: Manage; summary: Listen; replay: Manage (and on to).
+        api.MapPut("/archive/settings/{**path}", (Broker b, string path, ArchiveOptions archive) =>
+        {
+            var o = b.SetArchive(path, archive);
+            return new { entity = path.Trim('/'), retention = o.Archive!.Retention, o.Archive.MaxMessages };
+        });
+        api.MapDelete("/archive/settings/{**path}", (Broker b, string path) => { b.SetArchive(path, null); return Results.NoContent(); });
+        api.MapGet("/archive/summary/{**path}", (Broker b, string path) =>
+        {
+            var entity = b.GetEntity(path.Trim('/'));
+            var copies = b.Peek(path.Trim('/') + Broker.ArchiveSuffix, 0, int.MaxValue);
+            return new
+            {
+                entity = entity.Path, archiving = entity.Options.Archive is not null,
+                retention = entity.Options.Archive?.Retention, maxMessages = entity.Options.Archive?.MaxMessages,
+                count = copies.Count, oldestUtc = copies.Count == 0 ? null : copies.Min(m => m.ArchivedAtUtc),
+                newestUtc = copies.Count == 0 ? null : copies.Max(m => m.ArchivedAtUtc)
+            };
+        });
+        api.MapPost("/replay/{**path}", (Broker b, NexusAuthorizer a, HttpContext h, string path, DateTimeOffset? from, DateTimeOffset? until,
+            string? filter, string? to, long? upTo, bool? dryRun, int? max) =>
+        {
+            if (!string.IsNullOrEmpty(to)) a.Demand(a.Authenticate(NexusAuthorizer.PresentedKey(h)), NexusRights.Manage, to);
+            return b.Replay(path, from, until, filter, to, upTo, dryRun ?? false, max ?? 10_000);
+        });
+
         // Webhooks: push an entity's messages to an HTTP endpoint (see WebhookOptions). Status: Monitor; set/remove: Manage.
         api.MapGet("/webhooks", (NexusWebhookDispatcher hooks) => hooks.GetStatus());
         api.MapPut("/webhooks/{**path}", (Broker b, string path, WebhookOptions webhook) =>

@@ -11,7 +11,7 @@ namespace NexusMQ.Core;
 /// sys.ContentType, sys.SessionId, sys.Priority</c>, and for searching stored messages also <c>sys.SequenceNumber, sys.DeliveryCount,
 /// sys.State (Active, Locked, Scheduled, Deferred), sys.EnqueuedTimeUtc and sys.ScheduledEnqueueTimeUtc (ISO 8601 text, so
 /// <c>&gt; '2026-12-18T09:00'</c> works), sys.RetryAfterUtc, sys.DeadLetterReason, sys.DeadLetterErrorDescription,
-/// sys.DeadLetterSource, sys.Size (body bytes) and sys.Body (the body as UTF-8 text)</c>; anything else (optionally prefixed <c>user.</c>, or written <c>[with spaces]</c>)
+/// sys.DeadLetterSource, sys.ArchivedAtUtc, sys.Size (body bytes) and sys.Body (the body as UTF-8 text)</c>; anything else (optionally prefixed <c>user.</c>, or written <c>[with spaces]</c>)
 /// is an application property.</para>
 /// <para>Operators: <c>= &lt;&gt; != &gt; &gt;= &lt; &lt;= AND OR NOT LIKE (with % and _ and ESCAPE) IN (...) IS [NOT] NULL EXISTS(prop)</c>,
 /// parentheses, literals <c>'text'</c>, numbers, TRUE, FALSE, NULL. Values that look like numbers compare numerically.</para>
@@ -308,6 +308,7 @@ public sealed class SqlFilter
                     "enqueuedtimeutc" => m => m.EnqueuedTimeUtc == default ? null : Iso(m.EnqueuedTimeUtc),
                     "scheduledenqueuetimeutc" => m => m.ScheduledEnqueueTimeUtc is { } t ? Iso(t) : null,
                     "retryafterutc" => m => m.RetryAfterUtc is { } t ? Iso(t) : null,
+                    "archivedatutc" => m => m.ArchivedAtUtc is { } t ? Iso(t) : null,
                     "deadletterreason" => m => m.DeadLetterReason,
                     "deadlettererrordescription" => m => m.DeadLetterErrorDescription,
                     "deadlettersource" => m => m.DeadLetterSource,

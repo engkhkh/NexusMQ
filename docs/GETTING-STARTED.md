@@ -226,6 +226,7 @@ nexusmq --key change-me doctor
 | Failed messages retried later, not at once | `RetryDelay` on the queue (5 s, 10 s, 20 s …), or `args.AbandonMessageAsync(TimeSpan)` |
 | Find one customer's messages (or why they failed) | `nexusmq search orders "customerId = 'C-17'" --dlq`, or the dashboard's filter box |
 | Send back, move or delete all of those | add `--resend`, `--move --to <queue>` or `--delete --yes` (after `--dry-run`), or the buttons by the search results |
+| Process messages again later (after a bug fix, for a new service) | `nexusmq archive orders set --keep 7d`, then `nexusmq replay orders --from 2h` |
 | A service without a NexusMQ client receives the messages | a webhook: `nexusmq webhook orders set --endpoint https://service/hooks/orders --new-secret` |
 | Hold deliveries while something is repaired | `nexusmq pause orders --receive`, then `nexusmq resume orders` (or the dashboard's **pause**) |
 

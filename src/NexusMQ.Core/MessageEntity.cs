@@ -103,6 +103,10 @@ public sealed class MessageEntity
     }
     public bool IsDeadLetterQueue { get; }
     public MessageEntity? DeadLetterQueue { get; }
+    /// <summary>This is an entity's archive (<c>entity/$archive</c>): completed copies, for peek, search and replay only.</summary>
+    public bool IsArchive { get; }
+    /// <summary>Where completed messages are kept when <see cref="QueueOptions.Archive"/> is set (null for sub-entities).</summary>
+    public MessageEntity? Archive { get; }
 
     /// <summary>Set by the broker: routes a dead-lettered message to <see cref="QueueOptions.ForwardDeadLetteredMessagesTo"/>. Returns false if it could not.</summary>
     internal Func<string, BrokerMessage, bool>? DeadLetterForwarder { get; set; }
@@ -110,7 +114,7 @@ public sealed class MessageEntity
     private readonly Func<long>? _committedIndex;
 
     internal MessageEntity(string path, string kind, QueueOptions options, IMessageStore store, TimeProvider time,
-        BrokerMetrics? metrics = null, bool isDeadLetter = false, Func<long>? committedIndex = null)
+        BrokerMetrics? metrics = null, bool isDeadLetter = false, Func<long>? committedIndex = null, bool isArchive = false)
     {
         _committedIndex = committedIndex;
         _active = new ActiveSet(Rank);
@@ -121,10 +125,16 @@ public sealed class MessageEntity
         _time = time;
         _metrics = metrics ?? new BrokerMetrics();
         IsDeadLetterQueue = isDeadLetter;
-        if (!isDeadLetter)
+        IsArchive = isArchive;
+        if (!isDeadLetter && !isArchive)
+        {
             DeadLetterQueue = new MessageEntity(path + "/$deadletter", "deadletter",
                 new QueueOptions { MaxDeliveryCount = int.MaxValue, DeadLetterOnExpiration = false }, store, time, _metrics, isDeadLetter: true,
                 committedIndex: committedIndex);
+            // Expired archive copies are dropped (retention), never dead-lettered.
+            Archive = new MessageEntity(path + "/$archive", "archive",
+                new QueueOptions { MaxDeliveryCount = int.MaxValue, DeadLetterOnExpiration = false }, store, time, _metrics, isArchive: true);
+        }
         Restore();
     }
 
@@ -293,6 +303,8 @@ public sealed class MessageEntity
     /// <summary>Enqueue an already-built message (used for fan-out copies and dead-lettering).</summary>
     internal long? EnqueueMessage(BrokerMessage m, DateTimeOffset now)
     {
+        if (IsArchive)
+            throw new NexusException(NexusErrorCode.BadRequest, $"'{Path}' holds archived copies: send to the entity itself, or replay from the archive.");
         if (!IsDeadLetterQueue && Options.SendPaused)
             throw new NexusException(NexusErrorCode.EntityDisabled,
                 $"'{Path}' is paused for sends{(string.IsNullOrEmpty(Options.StatusReason) ? "" : $" ({Options.StatusReason})")}. Resume it to send again.");
@@ -440,6 +452,8 @@ public sealed class MessageEntity
 
         lock (_gate)
         {
+            if (IsArchive)
+                throw new NexusException(NexusErrorCode.BadRequest, $"'{Path}' is an archive: peek or search it, or replay its messages (nexusmq replay).");
             // Paused for receives: hand out nothing; the waiter is woken by Resume (the Options setter signals).
             if (Options.ReceivePaused && !IsDeadLetterQueue) return (result, _signal.Task);
             // Committed-only delivery: stop at the first message whose write is not yet confirmed by the cluster.
@@ -490,6 +504,7 @@ public sealed class MessageEntity
             Unpersist(m.SequenceNumber);
             _totalCompleted++;
             _metrics.Completed(Path);
+            ArchiveCopy(m, now);
             result.Add(new ReceivedMessage { Message = m.Clone() });
         }
         else
@@ -682,10 +697,12 @@ public sealed class MessageEntity
     {
         lock (_gate)
         {
-            var entry = TakeLock(lockToken, _time.GetUtcNow());
+            var now = _time.GetUtcNow();
+            var entry = TakeLock(lockToken, now);
             Unpersist(entry.Message.SequenceNumber);
             _totalCompleted++;
             _metrics.Completed(Path);
+            ArchiveCopy(entry.Message, now);
         }
     }
 
@@ -895,6 +912,7 @@ public sealed class MessageEntity
             foreach (var m in expired) MoveToDeadLetter(m, "TTLExpiredException", "The message expired and was dead lettered.", now);
 
         DeadLetterQueue?.Sweep();
+        Archive?.Sweep();
     }
 
     /// <summary>The cluster committed more entries: wake receivers that may be waiting for them.</summary>
@@ -1061,6 +1079,7 @@ public sealed class MessageEntity
                 Scheduled = _scheduled.Count,
                 Deferred = _deferred.Count,
                 DeadLetter = DeadLetterQueue?.GetStats().Active ?? 0,
+                Archived = Archive?.GetStats().Active ?? 0,
                 LockedSessions = _sessionLocks.Count,
                 TotalEnqueued = _totalEnqueued,
                 TotalCompleted = _totalCompleted,
@@ -1076,6 +1095,35 @@ public sealed class MessageEntity
         }
     }
 
+    /// <summary>A completed message goes to the archive when <see cref="QueueOptions.Archive"/> is set.</summary>
+    private void ArchiveCopy(BrokerMessage completed, DateTimeOffset now)
+    {
+        if (Archive is null || Options.Archive is not { } a) return;
+        Archive.AddArchived(completed, now, a);
+    }
+
+    /// <summary>Keep a copy of a completed message until <paramref name="now"/> + retention, dropping the oldest beyond the cap.</summary>
+    internal void AddArchived(BrokerMessage completed, DateTimeOffset now, ArchiveOptions a)
+    {
+        lock (_gate)
+        {
+            var copy = completed.Clone();
+            copy.SequenceNumber = _nextSequence++;
+            copy.State = MessageState.Active;
+            copy.ArchivedAtUtc = now;
+            copy.ExpiresAtUtc = now + a.Retention;
+            copy.RetryAfterUtc = null;
+            while (_active.Count >= a.MaxMessages && _active.Count > 0)
+            {
+                var oldest = _active.Peek().SequenceNumber;   // an archive is FIFO (no priorities)
+                _active.Remove(oldest);
+                Unpersist(oldest);
+            }
+            _active[copy.SequenceNumber] = copy;
+            Persist(copy);
+        }
+    }
+
     internal void DeleteStorage()
     {
         lock (_gate)
@@ -1087,5 +1135,6 @@ public sealed class MessageEntity
             Signal();
         }
         DeadLetterQueue?.DeleteStorage();
+        Archive?.DeleteStorage();
     }
 }

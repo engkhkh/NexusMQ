@@ -116,6 +116,7 @@ public sealed class ReadModelStore(IMessageStore inner) : IMessageStore
                 Scheduled = Count(MessageState.Scheduled),
                 Deferred = Count(MessageState.Deferred),
                 DeadLetter = index.TryGetValue(e.Path + "/$deadletter", out var dl) ? dl.Count : 0,
+                Archived = index.TryGetValue(e.Path + "/$archive", out var ar) ? ar.Count : 0,
                 Status = e.Options.Status,
                 StatusChangedUtc = e.Options.StatusChangedUtc,
                 StatusReason = e.Options.StatusReason
